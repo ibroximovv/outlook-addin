@@ -1,0 +1,24 @@
+<Solution>
+  <Folder Name="/Setup/">
+    <Project Path="../ProFlowSetup/ProFlowSetup/ProFlowSetup.wixproj" Type="b7dd6f7e-def8-4e67-b5b7-07ef123db6f0" Id="bc8e1fbb-0dc2-494a-b38c-0a3cc5e72d03">
+      <Platform Solution="*|Any CPU" Project="x64" />
+    </Project>
+  </Folder>
+  <Folder Name="/Shared/">
+    <Project Path="../ClientUtils/ClientUtils/ClientUtils.csproj" />
+    <Project Path="../CommonUtils/CommonUtils/CommonUtils.csproj" />
+  </Folder>
+  <Configurations>
+    <Platform Name="Any CPU" />
+    <Platform Name="ARM64" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Folder Name="/Agent/">
+    <Project Path="../ProFlow/ProFlow/ProFlow.csproj" />
+    <Project Path="../ProFlowSvc/ProFlowSvc/ProFlowSvc.csproj" />
+  </Folder>
+  <Folder Name="/Outlook (net462, VSTO)/">
+    <Project Path="../ProFlowOutlookAddIn/ProFlowOutlookAddIn/ProFlowOutlookAddIn.csproj" Id="c59971a2-57c7-44b6-b27f-f8660825b234" />
+  </Folder>
+</Solution>

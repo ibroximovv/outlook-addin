@@ -1,0 +1,81 @@
+# ProFlowMock — git kuzatmaydigan fayllar.
+# Qoida: repoga faqat MANBA (kod, loyiha fayllari, hujjatlar) kiradi.
+# Build natijasi, IDE holati, maxfiy kalitlar va lokal ma'lumotlar — kirmaydi.
+
+# ── Build natijalari (dotnet / MSBuild) ────────────────────────────
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+# Directory.Build.props: ProFlow + ProFlowSvc shu papkaga chiqadi
+dist-debug/
+dist-release/
+
+# ── Visual Studio ──────────────────────────────────────────────────
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.rsuser
+*.DotSettings.user
+# IntelliSense / analizator keshlari
+*.ide
+*.ide-shm
+*.ide-wal
+*.VC.db
+*.cache
+
+# ── NuGet ──────────────────────────────────────────────────────────
+# packages.config (Outlook add-in) paketlari shu yerga tushadi; restore qilinadi
+packages/
+!packages/build/
+*.nupkg
+*.snupkg
+project.lock.json
+project.fragment.lock.json
+
+# ── VSTO (Outlook add-in) ──────────────────────────────────────────
+# Vaqtinchalik imzo sertifikati — MAXFIY KALIT bor, repoga qo'yilmaydi.
+# Yo'q bo'lsa Visual Studio build paytida yangisini yaratadi.
+*.pfx
+*.snk
+# ClickOnce publish natijasi
+publish/
+*.vsto
+*.application
+
+# ── WiX (ProFlowSetup) ─────────────────────────────────────────────
+*.msi
+*.wixobj
+*.wixpdb
+*.wixlib
+*.cab
+
+# ── Agent lokal ma'lumotlari (agar tasodifan repo ichiga tushsa) ───
+*.log
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+
+# ── Arxivlar va vaqtinchalik fayllar ───────────────────────────────
+*.zip
+*.tmp
+*.bak
+*~
+
+# ── Boshqa muharrirlar ─────────────────────────────────────────────
+.idea/
+.vscode/
+*.swp
+
+# ── Claude Code lokal sozlamalari ──────────────────────────────────
+.claude/settings.local.json
+
+# ── Windows ────────────────────────────────────────────────────────
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/

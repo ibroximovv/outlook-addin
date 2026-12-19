@@ -1,0 +1,85 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!--
+    O'rnatiladigan fayllar. Manba: dist-debug\ (build.ps1 shu yerga chiqaradi).
+    Qo'shilmaydi: *.pdb (debug), srvad.tc (server ro'yxati —
+    u -ip va registry'dagi qiymatni bosib qo'yadi).
+    ProFlowSvc.exe — Service.wxs da (ServiceInstall bilan birga).
+  -->
+  <Fragment>
+    <ComponentGroup Id="ProFlowFiles" Directory="INSTALLFOLDER">
+      <!-- Agent exe va kutubxonasi -->
+      <Component>
+        <File Source="$(var.DistDir)\ProFlow.exe" />
+      </Component>
+      <Component>
+        <File Source="$(var.DistDir)\ProFlow.dll" />
+      </Component>
+      <Component>
+        <File Source="$(var.DistDir)\ProFlow.deps.json" />
+      </Component>
+      <Component>
+        <File Source="$(var.DistDir)\ProFlow.runtimeconfig.json" />
+      </Component>
+
+      <!-- Servis kutubxonalari (ProFlowSvc.exe ning o'zi Service.wxs da) -->
+      <Component>
+        <File Source="$(var.DistDir)\ProFlowSvc.dll" />
+      </Component>
+      <Component>
+        <File Source="$(var.DistDir)\ProFlowSvc.deps.json" />
+      </Component>
+      <Component>
+        <File Source="$(var.DistDir)\ProFlowSvc.runtimeconfig.json" />
+      </Component>
+
+      <!-- Umumiy kutubxonalar: CommonUtils, DlpClient va SQLite/JSON -->
+      <Component>
+        <File Source="$(var.DistDir)\CommonUtils.dll" />
+      </Component>
+      <Component>
+        <File Source="$(var.DistDir)\DlpClient.dll" />
+      </Component>
+      <Component>
+        <File Source="$(var.DistDir)\Microsoft.Data.Sqlite.dll" />
+      </Component>
+      <Component>
+        <File Source="$(var.DistDir)\Newtonsoft.Json.dll" />
+      </Component>
+      <Component>
+        <File Source="$(var.DistDir)\SQLitePCLRaw.batteries_v2.dll" />
+      </Component>
+      <Component>
+        <File Source="$(var.DistDir)\SQLitePCLRaw.core.dll" />
+      </Component>
+      <Component>
+        <File Source="$(var.DistDir)\SQLitePCLRaw.provider.e_sqlite3.dll" />
+      </Component>
+      <Component>
+        <File Source="$(var.DistDir)\System.Diagnostics.EventLog.dll" />
+      </Component>
+      <Component>
+        <File Source="$(var.DistDir)\System.ServiceProcess.ServiceController.dll" />
+      </Component>
+    </ComponentGroup>
+
+    <!-- SQLite native kutubxona: runtimes\win-x64\native\e_sqlite3.dll (alohida papkada) -->
+    <ComponentGroup Id="ProFlowNative" Directory="RuntimesNativeFolder">
+      <Component>
+        <File Source="$(var.DistDir)\runtimes\win-x64\native\e_sqlite3.dll" />
+      </Component>
+    </ComponentGroup>
+
+    <!-- deps.json dagi runtimes\win\lib\net10.0 aktivlari (servis yiqilmasligi uchun shart) -->
+    <ComponentGroup Id="ProFlowWinLib" Directory="RuntimesWinLibNet10Folder">
+      <Component>
+        <File Source="$(var.DistDir)\runtimes\win\lib\net10.0\System.ServiceProcess.ServiceController.dll" />
+      </Component>
+      <Component>
+        <File Source="$(var.DistDir)\runtimes\win\lib\net10.0\System.Diagnostics.EventLog.dll" />
+      </Component>
+      <Component>
+        <File Source="$(var.DistDir)\runtimes\win\lib\net10.0\System.Diagnostics.EventLog.Messages.dll" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

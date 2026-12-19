@@ -1,0 +1,38 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!--
+    Windows servis: ProFlowSvc (LocalSystem), real agentdagidek.
+    Real: servis nomi "ProFlowSvc", LocalSystem; agentni -ip <arg> bilan ishga tushiradi.
+    Mock: sinovda `sc.exe create ... start= demand` ishlatildi, installerda `start= auto` — hali sinalmagan (3-bosqich).
+  -->
+  <Fragment>
+    <ComponentGroup Id="ProFlowService" Directory="INSTALLFOLDER">
+      <!-- ProFlowSvc.exe va servis yozuvi bitta Component ichida: uni o'chirsak servis ham yo'qoladi -->
+      <Component Id="ProFlowSvcComponent" Guid="*">
+        <File Id="ProFlowSvcExe" Source="$(var.DistDir)\ProFlowSvc.exe" KeyPath="yes" />
+
+        <!-- Servisni ro'yxatdan o'tkazish. -ip [SERVERIP]: SERVERIP ni Config.wxs dagi property beradi -->
+        <ServiceInstall Id="ProFlowSvcInstall"
+                        Name="ProFlowSvc"
+                        DisplayName="ProFlow DLP Service (mock)"
+                        Description="ProFlow DLP supervisor (o'quv nusxasi)."
+                        Type="ownProcess"
+                        Start="auto"
+                        ErrorControl="normal"
+                        Account="LocalSystem"
+                        Arguments="-ip [SERVERIP]"
+                        Interactive="no" />
+
+        <!-- O'rnatish/yangilash/o'chirishdan oldin servisni to'xtatish, o'chirishda ro'yxatdan chiqarish.
+             Start="install": o'rnatish (va upgrade) tugagach servisni darhol ishga tushiradi. Bo'lmasa servis
+             Start="auto" bo'lsa ham faqat kompyuter qayta yonganda ishga tushardi.
+             Stop="both": install va uninstall da to'xtatadi. Wait="yes": to'xtaguncha kutadi. -->
+        <ServiceControl Id="ProFlowSvcControl"
+                        Name="ProFlowSvc"
+                        Start="install"
+                        Stop="both"
+                        Remove="uninstall"
+                        Wait="yes" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

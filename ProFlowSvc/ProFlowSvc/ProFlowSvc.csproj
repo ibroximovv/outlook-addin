@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Real: Windows service "ProFlowSvc" (LocalSystem). Mock: servis sifatida ham (sc create, LocalSystem), konsol sifatida ham
+    (foydalanuvchi o'zi ishga tushirsa yoki -console berilsa) ishlaydi.
+    Mantiq (agentni ishga tushirish/qayta tushirish, 128-136 buyruqlar, watchdog) ikkala rejimda bir xil.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\CommonUtils\CommonUtils\CommonUtils.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- ServiceBase (.NET 10 da alohida paket; .NET Framework'da System.ServiceProcess.dll edi) -->
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.15" />
+  </ItemGroup>
+
+</Project>

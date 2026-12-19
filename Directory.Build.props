@@ -1,0 +1,21 @@
+<Project>
+  <!--
+    Barcha SDK-style loyihalar uchun umumiy sozlamalar (real repodagi Directory.Build.props ning juda soddalashtirilgan nusxasi).
+    Outlook add-in (net462 VSTO) bunga tegmaydi.
+  -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' != 'ProFlowOutlookAddIn'">
+    <LangVersion>latest</LangVersion>
+    <!-- Real repodagidek: mahsulot faqat Windows uchun, CA1416 ogohlantirishlari o'chirilgan. -->
+    <NoWarn>$(NoWarn);CA1416;CS8618;CS8600;CS8601;CS8602;CS8603;CS8604;CS8625</NoWarn>
+  </PropertyGroup>
+
+  <!--
+    Real Debug build "dist-debug\" ga barcha exe'larni bitta papkaga tashlaydi.
+    Mock ham shunday: ProFlowSvc agentni shu papkadan topadi.
+  -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'ProFlow' or '$(MSBuildProjectName)' == 'ProFlowSvc'">
+    <OutputPath>$(MSBuildThisFileDirectory)dist-debug\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+  </PropertyGroup>
+</Project>
