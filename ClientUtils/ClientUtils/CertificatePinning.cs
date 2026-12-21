@@ -7,42 +7,34 @@ using CommonUtils.Db;
 namespace ClientUtils;
 
 /// <summary>
-/// Real: ClientUtils/CertificatePinning.cs — server sertifikatini SPKI pinning bilan tekshirish.
-///
-/// Nima uchun kerak: server sertifikati self-signed (CN=Datagaze, o'zi-o'zini imzolagan). Windows uni tanimaydi
-/// va oddiy HttpClient ulanishni rad etadi. Sertifikatni Windows'ga "ishonchli" qilib qo'shish o'rniga agent
-/// serverning public key'ini oldindan biladi va faqat shu kalitga ega serverga ulanadi.
-///
-/// SPKI = SubjectPublicKeyInfo — sertifikat ichidagi public key (algoritm + kalit baytlari, DER).
-/// Pin = SHA-256(SPKI), base64. Sertifikat qayta chiqarilsa ham (yangi muddat), kalit o'sha bo'lsa pin o'zgarmaydi.
-///
-/// Diqqat: CA zanjiri va nom (CN/SAN) tekshirilMAYDI — real sertifikatda IP yo'q (SAN yo'q), nom tekshiruvi doim
-/// xato berardi. Xavfsizlikni faqat pin ta'minlaydi: hujumchi o'z sertifikatini qo'ysa, uning kaliti boshqa bo'ladi.
+/// Real: ClientUtils/CertificatePinning.cs. Server sertifikati self-signed va unda IP yo'q — CA zanjiri va nom
+/// tekshirilMAYDI. Faqat kalit: SHA-256(SubjectPublicKeyInfo) AgentInfo.ServerSpkiSha256 da bo'lishi shart
+/// (sertifikat yangilansa ham kalit o'sha bo'lsa pin o'zgarmaydi).
 /// </summary>
 public static class CertificatePinning
 {
-    // Sertifikat pin ro'yxatida bormi. Imzo RemoteCertificateValidationCallback bilan bir xil.
-    public static bool Validate(object sender, X509Certificate certificate, X509Chain chain, SslPolicyErrors errors)
+    public static HttpClientHandler CreateHandler() => new() { ServerCertificateCustomValidationCallback = (_, cert, _, _) => Validate(cert) };
+
+    // Socket.IO (ClientWebSocket.Options.RemoteCertificateValidationCallback) uchun — imzosi HttpClient'nikidan boshqa,
+    // tekshiruv esa bir xil: 3503 da ham 3501 dagi sertifikat turadi.
+    public static bool ValidateSocket(object sender, X509Certificate certificate, X509Chain chain, SslPolicyErrors errors)
     {
         if (certificate == null) return false;
-
-        // X509Certificate -> X509Certificate2 (PublicKey xossasi faqat 2-versiyada bor).
+        // PublicKey faqat X509Certificate2 da bor — nusxa olib tekshiramiz.
         using var cert = X509CertificateLoader.LoadCertificate(certificate.GetRawCertData());
+        return Validate(cert);
+    }
 
-        // ExportSubjectPublicKeyInfo — SPKI ni DER baytlarda beradi; SHA-256 -> base64 = pin.
-        // (openssl'da xuddi shu: openssl x509 -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | base64)
+    private static bool Validate(X509Certificate2 cert)
+    {
+        if (cert == null) return false;
+
+        // = openssl x509 -pubkey | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | base64
         var pin = Convert.ToBase64String(SHA256.HashData(cert.PublicKey.ExportSubjectPublicKeyInfo()));
-
         if (AgentInfo.ServerSpkiSha256.Contains(pin)) return true;
 
-        // Ulanish rad etiladi. Pin'ni logga yozamiz — server sertifikati almashtirilgan bo'lsa, yangi pin shu yerda ko'rinadi.
+        // Sertifikat almashgan bo'lsa yangi pin shu qatorda ko'rinadi.
         DB.WriteError("CertificatePinning", $"Server sertifikati pin'ga mos emas: {cert.Subject}, pin={pin}");
         return false;
     }
-
-    // HttpClient uchun handler: standart tekshiruv (Windows ishonchli CA'lari) o'rniga Validate ishlaydi.
-    public static HttpClientHandler CreateHandler() => new()
-    {
-        ServerCertificateCustomValidationCallback = (request, cert, chain, errors) => Validate(request, cert, chain, errors)
-    };
 }

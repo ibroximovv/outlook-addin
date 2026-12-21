@@ -1,10 +1,8 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Asosiy agent. Real: WinExe (oynasiz), LocalSystem sifatida ishlaydi.
-    Mock: OutputType=Exe — konsol oynasida loglarni ko'rib turish uchun. ProFlowSvc servis bo'lsa — LocalSystem (session 0,
-    oynasi ko'rinmaydi), konsol rejimida — joriy foydalanuvchi nomidan.
-    WinForms kerak: Application.Run() xabar sikli (realda device-change/COM/power xabarlari uchun).
+    Agent. Real: WinExe (oynasiz). Mock: Exe — loglar konsolda ko'rinsin.
+    WinForms — Application.Run() xabar sikli uchun.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

@@ -4,11 +4,10 @@
 		<Platform>x64</Platform>
 		<ProFlowVersion>3.1.6</ProFlowVersion>
 
-		<!-- build.ps1 exe'larni shu yerga chiqaradi; installer fayllarni shu papkadan oladi -->
+		<!-- build.ps1 chiqargan exe'lar -->
 		<DistDir>$(MSBuildThisFileDirectory)..\..\dist-debug</DistDir>
 
-		<!-- .wxs ichida $(var.DistDir) sifatida ishlatiladi.
-         $(DefineConstants); boshida — SDK qo'ygan boshqa qiymatlar o'chib ketmasin -->
+		<!-- .wxs ichida $(var.DistDir). Boshidagi $(DefineConstants) — SDK qiymatlari o'chib ketmasin -->
 		<DefineConstants>$(DefineConstants);DistDir=$(DistDir);ProFlowVersion=$(ProFlowVersion)</DefineConstants>
 	</PropertyGroup>
 </Project>

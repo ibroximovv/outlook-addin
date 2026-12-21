@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Real: ClientUtils/ -> DlpClient.dll. Server bilan barcha aloqa: REST, Socket.IO, pipe. -->
+  <!-- Real: ClientUtils/ -> DlpClient.dll. Server bilan REST aloqa. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>

@@ -1,3 +1,8 @@
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using ClientUtils;
 using ClientUtils.Auth;
 using CommonUtils;
@@ -7,42 +12,42 @@ using ProFlow.Modules;
 namespace ProFlow;
 
 /// <summary>
-/// Real: ProFlow/Agent.cs — Start(): register -> policy -> (isHideAgent hook) -> USB reconcile -> RunModules -> sender -> process watcher.
-/// Mock (faqat Outlook): register -> policy -> InjectorListener (:3555/outlook) -> sender. Boshqa modullar, helper va socket yo'q.
+/// Real: Start(): register -> policy -> USB reconcile -> modullar -> sender -> process watcher.
+/// Mock (faqat Outlook): register -> policy -> InjectorListener (:3555) -> sender (Socket.IO'ni sender ulaydi).
 /// </summary>
 public static class Agent
 {
-    // Server REST klienti — InjectorListener xatni realtime yuborishi va sender ma'lumot yuborishi uchun umumiy.
     public static DlpApiClient Api { get; private set; }
 
-    // Agentning asosiy ishga tushirish oqimi: server bilan tanishish -> policy -> Outlook tinglovchisi -> sender.
-    public static bool Start()
+    // Real: buyruqlar kanali + dashboard'dagi "online". Mock: faqat "online" uchun (buyruqlar ishlanmaydi).
+    // Ulanish/qayta ulanish — MainSender siklida.
+    public static DlpSocketClient Socket { get; } = new();
+
+    public static void Start()
     {
         Api = new DlpApiClient(AgentConfiguration.ServerAddress);
         Api.Unauthorized += OnUnauthorized;
+        Socket.Unauthorized += OnUnauthorized;
 
-        Register(force: true);
+        Register();
         FetchPolicy();
-
-        // Outlook add-in shu yerga (http://localhost:3555/outlook) xat yuboradi.
-        InjectorListener.Start();
-
+        // Real: RunModules() faqat IsMonitored bo'lsa chaqiriladi. IsMonitored manbasi noma'lum (mentordan so'raladi),
+        // shuning uchun mock'da doim chaqiriladi.
+        RunModules();
         MainSender.Start();
-
-        // Real Agent.Start har doim true qaytaradi (KNOWLEDGEBASE §12: Program.Main'dagi "agent not started" shoxi o'lik kod).
-        return true;
     }
 
-    // ------------------------------------------------------------------ register / policy
-
-    // Auth key bo'lmasa serverda ro'yxatdan o'tadi. Kalit bor yoki server offline bo'lsa — hech narsa qilmaydi (sender keyin qayta urinadi).
-    public static void Register(bool force = false)
+    // Real: policy'dagi modul kalitlari (usbcontrol, webcontrol...) bo'yicha modullar + kalitdan qat'i nazar doim
+    // InjectorListener, SessionControl, helper. Mock: faqat Outlook — InjectorListener (:3555).
+    // Shu chaqiruvgacha 3555 yopiq: add-in agentni "yo'q" deb biladi va keshdagi blockMode bo'yicha ishlaydi.
+    private static void RunModules()
     {
-        if (!force && !string.IsNullOrEmpty(AgentConfiguration.AuthKey))
-        {
-            DB.WriteLog("Auth key keshda bor — qayta ro'yxatdan o'tilmaydi.");
-            return;
-        }
+        InjectorListener.Start();
+    }
+
+    // Server offline bo'lsa hech narsa qilmaydi — MainSender keyingi siklda qayta urinadi.
+    public static void Register()
+    {
         if (!AgentConfiguration.IsServerHealthy)
         {
             DB.WriteLog("Server offline — ro'yxatdan o'tish keyinga qoldirildi (send cycle qayta urinadi).");
@@ -50,24 +55,17 @@ public static class Agent
         }
         try
         {
-            // v1 (/api/client/create) tanasi. O'zgarish sababi: serverda v3 o'chiq, v1 boshqa maydon nomlarini kutadi.
-            // v3 da edi: { pcId, oldPcId, userName, machineName, domain, os, version, ip }.
             var req = new RegisterRequest
             {
                 PcId = AgentConfiguration.PcId,
                 OldPcId = AgentConfiguration.OldPcId,
-                // PCName va HostName — ikkalasi ham kompyuter nomi. Server hostname = UserName@HostName bilan Employee'ni topadi,
-                // shuning uchun bu qiymat har startda BIR XIL bo'lishi muhim (aks holda yangi xodim yaratilib qoladi).
                 PcName = Environment.MachineName,
-                // KIRGAN foydalanuvchi (UserSession): konsolda — joriy foydalanuvchi; servis rejimida agent SYSTEM,
-                // Environment.UserName esa "SYSTEM" (yoki "KOMPYUTER$") bo'lardi — server boshqa xodim yaratib qo'yardi.
+                // KIRGAN foydalanuvchi: servis rejimida Environment.UserName "SYSTEM" bo'lardi.
                 UserName = UserSession.Current?.UserName ?? Environment.UserName,
                 HostName = Environment.MachineName,
-                // Kirgan foydalanuvchining Windows SID'i (servis rejimida ham — SYSTEM'niki S-1-5-18 emas). v3 da yuborilmasdi.
-                SId = UserSession.Current?.Sid ?? System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value,
+                SId = UserSession.Current?.Sid ?? WindowsIdentity.GetCurrent().User?.Value,
                 Version = AgentInfo.Version,
-                // Majburiy maydonlar (server ularsiz token bermaydi — Models.cs dagi izohga qarang).
-                Os = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
+                Os = RuntimeInformation.OSDescription,
                 InDomain = IsDomainJoined(),
             };
             (req.Ip, req.Mac) = GetLocalAddress(AgentConfiguration.ServerAddress);
@@ -85,27 +83,21 @@ public static class Agent
         }
     }
 
-    // Serverga ulanadigan interfeysning lokal IPv4 manzili va MAC'i.
-    // Nima uchun aynan shunday: kompyuterda bir nechta tarmoq kartasi bo'lishi mumkin (Wi-Fi, Ethernet, VPN, Hyper-V...).
-    // UDP soketni serverga "connect" qilsak, Windows qaysi interfeys orqali chiqishini tanlaydi — hech qanday paket yuborilmaydi.
-    // So'ng shu IP'ga ega interfeysni topib, uning MAC'ini olamiz. Natijada server ko'radigan IP bilan mos keladi.
+    // Serverga ulanadigan interfeysning IPv4 va MAC'i. UDP soketni "connect" qilsak Windows chiqish
+    // interfeysini tanlaydi — paket yuborilmaydi.
     private static (string Ip, string Mac) GetLocalAddress(string server)
     {
         try
         {
-            using var s = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.InterNetwork,
-                System.Net.Sockets.SocketType.Dgram, System.Net.Sockets.ProtocolType.Udp);
+            // To'liq nom: Agent.Socket (Socket.IO klienti) xossasi bilan adashmasin.
+            using var s = new System.Net.Sockets.Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
             s.Connect(server, AgentInfo.ApiPort);
-            var ip = ((System.Net.IPEndPoint)s.LocalEndPoint).Address;
+            var ip = ((IPEndPoint)s.LocalEndPoint).Address;
 
-            foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
-            {
-                if (!nic.GetIPProperties().UnicastAddresses.Any(a => a.Address.Equals(ip))) continue;
-                // GetPhysicalAddress() baytlari -> "AA:BB:CC:DD:EE:FF".
-                var mac = string.Join(":", nic.GetPhysicalAddress().GetAddressBytes().Select(b => b.ToString("X2")));
-                return (ip.ToString(), mac);
-            }
-            return (ip.ToString(), "");
+            var nic = NetworkInterface.GetAllNetworkInterfaces()
+                .FirstOrDefault(n => n.GetIPProperties().UnicastAddresses.Any(a => a.Address.Equals(ip)));
+            var mac = nic == null ? "" : string.Join(":", nic.GetPhysicalAddress().GetAddressBytes().Select(b => b.ToString("X2")));
+            return (ip.ToString(), mac);
         }
         catch (Exception ex)
         {
@@ -114,14 +106,11 @@ public static class Agent
         }
     }
 
-    // Kompyuter AD domeniga qo'shilganmi. Domenda bo'lmasa Windows "domen" nomi o'rniga kompyuter nomini qaytaradi
-    // (lokal hisob: USERDOMAIN == COMPUTERNAME). Domendagi foydalanuvchida esa bu domen nomi (masalan DATAGAZE).
-    // Servis rejimida SYSTEM'ning "domeni" doim domen nomi/WORKGROUP bo'ladi — shuning uchun kirgan foydalanuvchinikini olamiz.
+    // Domenda bo'lmasa Windows "domen" o'rniga kompyuter nomini qaytaradi.
     private static bool IsDomainJoined() =>
         !string.Equals(UserSession.Current?.Domain ?? Environment.UserDomainName, Environment.MachineName, StringComparison.OrdinalIgnoreCase);
 
-    // Serverdan policy'ni oladi, qo'llaydi va DB'ga keshlaydi — keyingi offline startda ham ishlatish uchun.
-    // Outlook uchun undan faqat outlook.blockIfOffline (backend yetib bo'lmaganda) va sender sozlamalari kerak.
+    // Policy DB'ga keshlanadi — keyingi offline startda ham ishlatiladi.
     public static void FetchPolicy()
     {
         if (!AgentConfiguration.IsServerHealthy || string.IsNullOrEmpty(AgentConfiguration.AuthKey))
@@ -143,17 +132,17 @@ public static class Agent
         }
     }
 
-    // Server 401 qaytarganda: kalitni o'chiradi, shunda keyingi send cycle qayta ro'yxatdan o'tadi.
     private static void OnUnauthorized()
     {
-        DB.WriteLog("401 — auth key yaroqsiz. Kalit tozalanadi, keyingi siklda qayta ro'yxatdan o'tiladi.");
+        DB.WriteLog("Auth key yaroqsiz (REST 401 yoki socket 44 Unauthorized). Kalit tozalanadi, keyingi siklda qayta ro'yxatdan o'tiladi.");
         AgentConfiguration.AuthKey = null;
     }
 
-    // Agent yopilayotganda: avval sender, keyin Outlook tinglovchisi.
     public static void Stop()
     {
         MainSender.Stop();
+        // 41 + WS close — dashboard ping timeout'ni (~45 s) kutmasdan offline ko'rsatadi.
+        Socket.Disconnect();
         InjectorListener.Stop();
     }
 }

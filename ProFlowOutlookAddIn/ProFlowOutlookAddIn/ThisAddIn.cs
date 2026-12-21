@@ -1,4 +1,5 @@
 ﻿using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -10,96 +11,50 @@ namespace ProFlowOutlookAddIn
 {
     public partial class ThisAddIn
     {
-        private const string MapiPropTag = "http://schemas.microsoft.com/mapi/proptag/";
-        private const string PR_SMTP_ADDRESS = MapiPropTag + "0x39FE001F";
-        private const string AgentOutlookUrl = "http://localhost:3555/outlook";
-        private const string AgentPolicyUrl = "http://localhost:3555/outlook/policy";
-        private const string AgentQueuedUrl = "http://localhost:3555/outlook/queued";
-        private const string AgentToken = "proflow-mock-injector-token";
-        private const int AgentTimeoutMs = 10000;
-        // Policy so'rovi faqat agentning xotirasidan o'qiydi (backend'ga bormaydi) — uzoq kutish shart emas.
-        private const int PolicyTimeoutMs = 2000;
-        // Navbatdagi xat agentga faqat DB'ga yoziladi (backend kutilmaydi), lekin ilovalar katta bo'lishi mumkin.
-        private const int QueuedTimeoutMs = 30000;
-        // Agent qaytganini sezish uchun navbat shu oraliqda tekshiriladi (navbat bo'sh bo'lsa — faqat papkaga qarash).
-        private const int FlushIntervalMs = 30000;
+        private const string PR_SMTP_ADDRESS = "http://schemas.microsoft.com/mapi/proptag/0x39FE001F";
 
-        // Lokal xotira (foydalanuvchi profili): %LOCALAPPDATA%\ProFlowOutlook — policy keshi va offline navbat.
-        // Add-in mustaqil mahsulot (ProFlowOutlook), agent papkalariga bog'lanmaydi.
+        private const string AgentOutlookUrl = "http://localhost:3555/outlook";
+        private const string AgentSystemUrl = "http://localhost:3555/system";
+        private const string AgentToken = "proflow-mock-injector-token";
+
+        private const int AgentTimeoutMs = 10000;
+        private const int PolicyTimeoutMs = 2000;
+        private const int QueuedTimeoutMs = 30000;
+        private const int HeartbeatIntervalMs = 30000;
+
+        // policy.json — oxirgi ma'lum blockMode; queue\ — agent o'chiq paytda bloklangan xatlar.
         private static readonly string AddInDataDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "ProFlowOutlook");
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ProFlowOutlook");
         private static readonly string PolicyCachePath = Path.Combine(AddInDataDir, "policy.json");
-        // Agent yo'qligida bloklangan xatlar: har xat — bitta <vaqt>_<guid>.json fayl (ilovalar base64 ichida).
         private static readonly string OfflineQueueDir = Path.Combine(AddInDataDir, "queue");
+
+        private static readonly object PolicyCacheLock = new object();
+
+        // static — aks holda GC timer'ni yig'ib yuboradi.
+        private static System.Threading.Timer _heartbeatTimer;
+
+        // 1 — navbat yuborilmoqda (bitta fayl ikki marta ketmasin).
+        private static int _flushRunning;
 
         private void ThisAddIn_Startup(object sender, System.EventArgs e)
         {
             Application.ItemSend += Application_ItemSend;
 
-            // Policy fonda olinadi va keshlanadi — agent sekin javob bersa ham Outlook ochilishi qotmaydi.
-            // FetchPolicy COM obyektlariga tegmaydi (faqat HTTP + fayl), shuning uchun fon oqimida xavfsiz.
-            // Muvaffaqiyatli FetchPolicy o'zi navbatni yuborishni boshlaydi (StartFlush).
-            System.Threading.Tasks.Task.Run(() => FetchPolicy());
-
-            // Foydalanuvchi xat yubormasa ham agent qaytgani sezilsin — davriy tekshiruv (fon oqimi, COM'ga tegmaydi).
-            _flushTimer = new System.Threading.Timer(_ => FlushQueue(), null, FlushIntervalMs, FlushIntervalMs);
+            // Darhol va har 30 s: policy keshi yangilanadi, agent qaytgan bo'lsa navbat yuboriladi.
+            _heartbeatTimer = new System.Threading.Timer(_ => FetchPolicy(), null, 0, HeartbeatIntervalMs);
         }
 
-        // Timer static maydonda: aks holda GC uni yig'ib yuboradi va tekshiruv to'xtab qoladi.
-        private static System.Threading.Timer _flushTimer;
-
+        // UI oqimida ishlaydi: bu yerda kutilgan har soniya — Outlook qotgan soniya.
         private void Application_ItemSend(object Item, ref bool Cancel)
         {
             Outlook.MailItem mail = Item as Outlook.MailItem;
             if (mail == null) return;
 
-            // livePolicy == null — agent javob bermadi; unda diskdagi oxirgi ma'lum policy ishlatiladi.
-            PolicyReply livePolicy = FetchPolicy();
-            PolicyReply policy = livePolicy ?? LoadPolicyCache();
-            bool agentOnline = livePolicy != null;
-
-            // blockMode=false (yoki kesh ham yo'q) — tekshiruv yo'q: AskAgent chaqirilmaydi, xat darhol ketadi.
-            // Shu sabab payload (ilovalar bilan) ham yig'ilmaydi.
-            // blockMode=true bo'lsa — agent bor-yo'qligidan qat'i nazar davom etamiz: bor bo'lsa AskAgent,
-            // yo'q bo'lsa (3555 yopiq) xat bloklanadi va navbatga yoziladi.
-            if (policy == null || !policy.BlockMode) return;
-
-            string sender = GetSender(mail);
-
-            // Haqiqiy hisob faqat From uchun tekshiriladi; To/Cc/Bcc — Outlook yozgani o'zgarishsiz olinadi.
-            List<string> to = new List<string>();
-            List<string> cc = new List<string>();
-            List<string> bcc = new List<string>();
-
-            foreach (Outlook.Recipient recipient in mail.Recipients)
+            OutlookMailPayload payload = null;
+            if (FetchPolicy())
             {
-                string address = recipient.Address ?? recipient.Name ?? "";
-
-                if (recipient.Type == (int)Outlook.OlMailRecipientType.olCC) cc.Add(address);
-                else if (recipient.Type == (int)Outlook.OlMailRecipientType.olBCC) bcc.Add(address);
-                else to.Add(address);
-            }
-
-            // Shakl doim bir xil: to(a; b); cc(c); bcc()
-            string recipients = "to(" + string.Join("; ", to) + "); "
-                              + "cc(" + string.Join("; ", cc) + "); "
-                              + "bcc(" + string.Join("; ", bcc) + ")";
-
-            var payload = new OutlookMailPayload
-            {
-                Sender = sender,
-                Recipients = recipients,
-                Subject = mail.Subject ?? "",
-                Body = mail.Body ?? "",
-                Attachments = CollectAttachments(mail),
-            };
-
-            if (agentOnline)
-            {
+                payload = BuildPayload(mail);
                 AgentReply reply = AskAgent(payload);
-
-                // Agent javob berdi (yoki timeout/xato — fail-open): uning qarori amal qiladi.
                 if (!reply.AgentUnreachable)
                 {
                     if (reply.Block)
@@ -109,19 +64,43 @@ namespace ProFlowOutlookAddIn
                     }
                     return;
                 }
-
-                // Policy so'rovidan keyin agent yopilib qoldi — pastdagi offline yo'lga tushamiz.
             }
 
-            // Agent yo'q (3555 yopiq) + blockMode=true: xat ketmaydi, lokal navbatga yoziladi.
-            // Agent qaytganda FlushQueue navbatni fonda unga beradi, agent esa serverga yetkazadi.
+            // Agent yo'q: qarorni oxirgi ma'lum blockMode beradi.
+            if (!LoadCachedBlockMode()) return;
+
+            if (payload == null) payload = BuildPayload(mail);
+
             string reason = "DLP agent is unavailable (blocked while offline)";
             QueueOffline(payload, reason);
             Cancel = true;
             ShowBlocked(reason);
         }
 
-        // Foydalanuvchiga ko'rinadigan oyna — matn ingliz tilida (agentdagi reason'lar kabi).
+        private OutlookMailPayload BuildPayload(Outlook.MailItem mail)
+        {
+            var to = new List<string>();
+            var cc = new List<string>();
+            var bcc = new List<string>();
+
+            foreach (Outlook.Recipient recipient in mail.Recipients)
+            {
+                string address = recipient.Address ?? recipient.Name ?? "";
+                if (recipient.Type == (int)Outlook.OlMailRecipientType.olCC) cc.Add(address);
+                else if (recipient.Type == (int)Outlook.OlMailRecipientType.olBCC) bcc.Add(address);
+                else to.Add(address);
+            }
+
+            return new OutlookMailPayload
+            {
+                Sender = GetSender(mail),
+                Recipients = "to(" + string.Join("; ", to) + "); cc(" + string.Join("; ", cc) + "); bcc(" + string.Join("; ", bcc) + ")",
+                Subject = mail.Subject ?? "",
+                Body = mail.Body ?? "",
+                Attachments = CollectAttachments(mail),
+            };
+        }
+
         private static void ShowBlocked(string reason)
         {
             System.Windows.Forms.MessageBox.Show(
@@ -131,7 +110,7 @@ namespace ProFlowOutlookAddIn
                 System.Windows.Forms.MessageBoxIcon.Warning);
         }
 
-        // Outlook ilova baytlarini faqat SaveAsFile orqali beradi: vaqtinchalik fayl -> baytlar -> fayl o'chiriladi.
+        // Outlook ilova baytlarini faqat SaveAsFile orqali beradi: vaqtinchalik fayl -> baytlar -> o'chirish.
         private List<AttachmentPayload> CollectAttachments(Outlook.MailItem mail)
         {
             var result = new List<AttachmentPayload>();
@@ -140,7 +119,7 @@ namespace ProFlowOutlookAddIn
             {
                 Outlook.Attachment attachment = mail.Attachments[i];
 
-                // olOLE — xat ichiga joylangan obyekt, fayl emas; SaveAsFile uni ishonchli saqlay olmaydi.
+                // olOLE — xatga joylangan obyekt, faylga saqlab bo'lmaydi.
                 if (attachment.Type == Outlook.OlAttachmentType.olOLE) continue;
 
                 string tempPath = Path.Combine(Path.GetTempPath(), "proflow-att-" + Guid.NewGuid().ToString("N"));
@@ -153,10 +132,7 @@ namespace ProFlowOutlookAddIn
                         ContentBase64 = Convert.ToBase64String(File.ReadAllBytes(tempPath)),
                     });
                 }
-                catch (Exception)
-                {
-                    // Bitta ilova o'qilmasa — qolganlari bilan davom etamiz.
-                }
+                catch { }
                 finally
                 {
                     try { File.Delete(tempPath); } catch { }
@@ -168,32 +144,25 @@ namespace ProFlowOutlookAddIn
 
         private string GetSender(Outlook.MailItem mail)
         {
-            Outlook.Account account = mail.SendUsingAccount;
-            if (account == null)
-                account = Application.Session.Accounts[1];
-
+            Outlook.Account account = mail.SendUsingAccount ?? Application.Session.Accounts[1];
             return GetAccountEmail(account);
         }
 
+        // Outlook.com'da SmtpAddress ichki "outlook_<hex>@outlook.com" bo'lishi mumkin — bir nechta manba sinaladi.
         private string GetAccountEmail(Outlook.Account account)
         {
             string accountEmail = SafeGet(() => account.SmtpAddress);
-            if (IsRealEmail(accountEmail))
-                return accountEmail;
+            if (IsRealEmail(accountEmail)) return accountEmail;
 
-            // Outlook hisobni default bo'yicha email bilan nomlaydi.
             string displayName = SafeGet(() => account.DisplayName);
-            if (IsRealEmail(displayName))
-                return displayName;
+            if (IsRealEmail(displayName)) return displayName;
 
             string currentUserEmail = SafeGet(() => GetRecipientEmail(account.CurrentUser));
-            if (IsRealEmail(currentUserEmail))
-                return currentUserEmail;
+            if (IsRealEmail(currentUserEmail)) return currentUserEmail;
 
             return accountEmail ?? displayName ?? "";
         }
 
-        // Hisob egasining (From) haqiqiy emailini topadi.
         private string GetRecipientEmail(Outlook.Recipient recipient)
         {
             Outlook.AddressEntry addressEntry = SafeGet(() => recipient.AddressEntry);
@@ -206,7 +175,7 @@ namespace ProFlowOutlookAddIn
 
             if (addressEntry != null)
             {
-                // Outlook.com'da Recipient'da ichki outlook_... manzil, AddressEntry'da esa haqiqiy email bo'ladi.
+                // Outlook.com'da haqiqiy email Recipient'da emas, AddressEntry'da.
                 string entryEmail = SafeGet(() => addressEntry.PropertyAccessor.GetProperty(PR_SMTP_ADDRESS) as string);
                 if (IsRealEmail(entryEmail)) return entryEmail;
 
@@ -220,132 +189,109 @@ namespace ProFlowOutlookAddIn
             return recipient.Address ?? recipient.Name ?? "";
         }
 
-        // Sinxron HttpWebRequest: HttpClient + .Result Outlook UI oqimida deadlock beradi.
+        // POST /outlook -> {block, reason}.
         private AgentReply AskAgent(OutlookMailPayload payload)
         {
             try
             {
-                byte[] bytes = Encoding.UTF8.GetBytes(JsonConvert.SerializeObject(payload));
+                HttpWebRequest http = CreateRequest(AgentOutlookUrl, "POST", AgentTimeoutMs);
+                WriteJson(http, JsonConvert.SerializeObject(payload));
 
-                var http = (HttpWebRequest)WebRequest.Create(AgentOutlookUrl);
-                http.Method = "POST";
-                http.ContentType = "application/json; charset=utf-8";
-                http.Headers["Authorization"] = "Bearer " + AgentToken;
-                http.Timeout = AgentTimeoutMs;
-                http.ReadWriteTimeout = AgentTimeoutMs;
-                http.Proxy = null;
-                http.ContentLength = bytes.Length;
-
-                using (Stream requestStream = http.GetRequestStream())
-                {
-                    requestStream.Write(bytes, 0, bytes.Length);
-                }
-
-                using (var response = (HttpWebResponse)http.GetResponse())
+                using (WebResponse response = http.GetResponse())
                 using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
                 {
-                    AgentReply reply = JsonConvert.DeserializeObject<AgentReply>(reader.ReadToEnd());
-                    return reply ?? Allow("empty reply from agent");
+                    return JsonConvert.DeserializeObject<AgentReply>(reader.ReadToEnd()) ?? new AgentReply();
                 }
             }
-            catch (WebException ex) when (ex.Response == null && ex.Status == WebExceptionStatus.ConnectFailure)
+            catch (WebException ex) when (ex.Status == WebExceptionStatus.ConnectFailure)
             {
-                // Agent umuman tinglamayapti (3555 yopiq) — xat agentga YETMADI. Chaqiruvchi buni offline deb biladi
-                // va blockIfOffline bo'yicha qaror qiladi. Timeout bu yerga kirmaydi: unda agent xatni olgan
-                // bo'lishi mumkin, navbatga qo'ysak ikki marta ketardi.
-                AgentReply reply = Allow("agent unreachable: " + ex.Message);
-                reply.AgentUnreachable = true;
-                return reply;
+                // Xat agentga yetmadi — offline yo'l. Timeout bu yerga kirmaydi: agent xatni olgan
+                // bo'lishi mumkin, navbatga qo'ysak serverga ikki marta ketardi.
+                return new AgentReply { AgentUnreachable = true };
             }
-            catch (Exception ex)
+            catch
             {
-                // Fail-open: timeout yoki 4xx/5xx bo'lsa xat ketadi.
-                return Allow("agent error: " + ex.Message);
+                // Fail-open: timeout yoki 4xx/5xx — xat ketadi.
+                return new AgentReply();
             }
         }
 
-        // Agentdan GET /outlook/policy -> {"blockMode": bool, "blockIfOffline": bool}.
-        // AskAgent kabi sinxron HttpWebRequest (deadlock bo'lmasin).
-        // Muvaffaqiyatli javob diskka keshlanadi. Agent ishlamasa, timeout yoki xato bo'lsa — null
-        // (chaqiruvchi keshga qaraydi).
-        private static PolicyReply FetchPolicy()
+        // GET /system. true — agent tirik (har qanday HTTP javob, 401/500 ham).
+        // 3555 yopiq bo'lsa 2 s ichida "ConnectFailure" emas "Timeout" chiqadi — javob yo'qning har turi "agent yo'q".
+        private static bool FetchPolicy()
         {
+            WebResponse response;
             try
             {
-                var http = (HttpWebRequest)WebRequest.Create(AgentPolicyUrl);
-                http.Method = "GET";
-                http.Headers["Authorization"] = "Bearer " + AgentToken;
-                http.Timeout = PolicyTimeoutMs;
-                http.ReadWriteTimeout = PolicyTimeoutMs;
-                http.Proxy = null;
+                response = CreateRequest(AgentSystemUrl, "GET", PolicyTimeoutMs).GetResponse();
+            }
+            catch (WebException ex) when (ex.Response != null)
+            {
+                response = ex.Response;
+            }
+            catch
+            {
+                return false;
+            }
 
-                using (var response = (HttpWebResponse)http.GetResponse())
+            System.Threading.Tasks.Task.Run(() => FlushQueue());
+
+            try
+            {
+                using (response)
                 using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
                 {
-                    PolicyReply policy = JsonConvert.DeserializeObject<PolicyReply>(reader.ReadToEnd());
-                    if (policy != null)
-                    {
-                        SavePolicyCache(policy);
-                        // Agent javob berdi = aloqa bor. Navbat fonda yuboriladi — chaqiruvchi (ItemSend) kutmaydi.
-                        StartFlush();
-                    }
-                    return policy;
+                    // blockMode kelmasa kesh yozilmaydi — eski to'g'ri qiymat saqlanib qolsin.
+                    JToken blockMode = JObject.Parse(reader.ReadToEnd()).SelectToken("outlook.blockMode");
+                    if (blockMode != null && blockMode.Type == JTokenType.Boolean)
+                        SaveCachedBlockMode((bool)blockMode);
                 }
             }
-            catch (Exception)
+            catch { }
+
+            return true;
+        }
+
+        private static HttpWebRequest CreateRequest(string url, string method, int timeoutMs)
+        {
+            var http = (HttpWebRequest)WebRequest.Create(url);
+            http.Method = method;
+            http.Headers["Authorization"] = "Bearer " + AgentToken;
+            http.Timeout = timeoutMs;
+            http.ReadWriteTimeout = timeoutMs;
+            http.Proxy = null;
+            return http;
+        }
+
+        private static void WriteJson(HttpWebRequest http, string json)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(json);
+            http.ContentType = "application/json; charset=utf-8";
+            http.ContentLength = bytes.Length;
+            using (Stream stream = http.GetRequestStream())
+                stream.Write(bytes, 0, bytes.Length);
+        }
+
+        // Heartbeat (fon oqimi) va ItemSend bir vaqtda yozishi/o'qishi mumkin.
+        private static void SaveCachedBlockMode(bool blockMode)
+        {
+            lock (PolicyCacheLock)
             {
-                return null;
+                Directory.CreateDirectory(AddInDataDir);
+                File.WriteAllText(PolicyCachePath, JsonConvert.SerializeObject(new { blockMode }));
             }
         }
 
-        // Startup'dagi fon Task va ItemSend bir vaqtda yozishi/o'qishi mumkin — bitta qulf.
-        private static readonly object PolicyCacheLock = new object();
-
-        // Avval vaqtinchalik faylga yoziladi, keyin almashtiriladi: o'qiyotgan tomon yarim yozilgan faylni ko'rmaydi.
-        private static void SavePolicyCache(PolicyReply policy)
+        // Kesh yo'q yoki buzilgan — false (xat ketadi).
+        private static bool LoadCachedBlockMode()
         {
             try
             {
                 lock (PolicyCacheLock)
                 {
-                    Directory.CreateDirectory(AddInDataDir);
-                    string tempPath = PolicyCachePath + ".tmp";
-                    File.WriteAllText(tempPath, JsonConvert.SerializeObject(policy), Encoding.UTF8);
-
-                    if (File.Exists(PolicyCachePath)) File.Replace(tempPath, PolicyCachePath, null);
-                    else File.Move(tempPath, PolicyCachePath);
+                    if (!File.Exists(PolicyCachePath)) return false;
+                    return JObject.Parse(File.ReadAllText(PolicyCachePath)).Value<bool?>("blockMode") == true;
                 }
-            }
-            catch
-            {
-                // Kesh yozilmasa ham xat yuborish to'xtamasin.
-            }
-        }
-
-        // Bloklangan xatni lokal navbatga yozadi. Agent qaytganda FlushQueue navbatni agentga yuboradi.
-        // Fayl nomi vaqtdan boshlanadi — nom bo'yicha saralash = yuborilish tartibi.
-        // .tmp -> .json: navbatni o'qiydigan tomon (fon flush) yarim yozilgan faylni olmaydi, u faqat *.json ni oladi.
-        private static bool QueueOffline(OutlookMailPayload payload, string reason)
-        {
-            try
-            {
-                var queued = new QueuedMail
-                {
-                    Sender = payload.Sender,
-                    Recipients = payload.Recipients,
-                    Subject = payload.Subject,
-                    Body = payload.Body,
-                    Attachments = payload.Attachments,
-                    Time = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
-                    Reason = reason,
-                };
-
-                Directory.CreateDirectory(OfflineQueueDir);
-                string name = DateTime.Now.ToString("yyyyMMddHHmmssfff") + "_" + Guid.NewGuid().ToString("N");
-                string tempPath = Path.Combine(OfflineQueueDir, name + ".tmp");
-                File.WriteAllText(tempPath, JsonConvert.SerializeObject(queued), Encoding.UTF8);
-                File.Move(tempPath, Path.Combine(OfflineQueueDir, name + ".json"));
-                return true;
             }
             catch
             {
@@ -353,22 +299,27 @@ namespace ProFlowOutlookAddIn
             }
         }
 
-        // 1 = navbat hozir yuborilmoqda. Timer va StartFlush bir vaqtda kelsa ham faqat bittasi ishlaydi
-        // (aks holda bitta fayl ikki marta yuborilib, serverda xat ikki marta paydo bo'lardi).
-        private static int _flushRunning;
-
-        // Navbatni fonda yuborishni boshlaydi va darhol qaytadi (javob kutilmaydi).
-        private static void StartFlush()
+        // Fayl nomi vaqtdan boshlanadi: nom bo'yicha saralash = yuborilish tartibi.
+        // .tmp -> .json: FlushQueue yarim yozilgan faylni olmasin.
+        private static void QueueOffline(OutlookMailPayload payload, string reason)
         {
-            System.Threading.Tasks.Task.Run(() => FlushQueue());
+            try
+            {
+                JObject queued = JObject.FromObject(payload);
+                queued["queued"] = true;
+                queued["time"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+                queued["reason"] = reason;
+
+                Directory.CreateDirectory(OfflineQueueDir);
+                string name = DateTime.Now.ToString("yyyyMMddHHmmssfff") + "_" + Guid.NewGuid().ToString("N");
+                string tempPath = Path.Combine(OfflineQueueDir, name + ".tmp");
+                File.WriteAllText(tempPath, queued.ToString(Formatting.None));
+                File.Move(tempPath, Path.Combine(OfflineQueueDir, name + ".json"));
+            }
+            catch { }
         }
 
-        private enum FlushResult { Sent, Rejected, Failed }
-
-        // Navbatdagi *.json fayllarni eskisidan boshlab agentning /outlook/queued ga beradi.
-        //   Sent     — agent qabul qildi: fayl o'chiriladi.
-        //   Rejected — agent 400 qaytardi (fayl buzuq): .bad ga o'giriladi, navbat tiqilib qolmaydi.
-        //   Failed   — agent yo'q / timeout / boshqa xato: to'xtaymiz, qolganlari keyingi safar (tartib buzilmaydi).
+        // Navbatdagi xatlar eskisidan boshlab /outlook ga ketadi ("queued": true — agent qaror bermaydi, faqat serverga yozadi).
         private static void FlushQueue()
         {
             if (System.Threading.Interlocked.Exchange(ref _flushRunning, 1) == 1) return;
@@ -377,95 +328,40 @@ namespace ProFlowOutlookAddIn
                 if (!Directory.Exists(OfflineQueueDir)) return;
 
                 string[] files = Directory.GetFiles(OfflineQueueDir, "*.json");
-                // Nom vaqtdan boshlanadi — ordinal saralash = yozilish tartibi.
                 Array.Sort(files, StringComparer.Ordinal);
 
                 foreach (string file in files)
-                {
-                    FlushResult result = SendQueued(file);
-
-                    if (result == FlushResult.Sent)
-                    {
-                        try { File.Delete(file); } catch { }
-                    }
-                    else if (result == FlushResult.Rejected)
-                    {
-                        try { File.Move(file, file + ".bad"); } catch { }
-                    }
-                    else
-                    {
-                        break;
-                    }
-                }
+                    if (!SendQueued(file)) break;
             }
-            catch
-            {
-                // Fon oqimi — xato Outlook'ni yiqitmasin; keyingi timer aylanishida qayta urinamiz.
-            }
+            catch { }
             finally
             {
                 System.Threading.Interlocked.Exchange(ref _flushRunning, 0);
             }
         }
 
-        // Bitta navbat faylini agentga beradi. Fayl tanasi o'zgarishsiz ketadi (QueuedMail JSON'i).
-        private static FlushResult SendQueued(string file)
+        // false — agent yo'q yoki xato: to'xtaymiz, qolganlari keyingi safar (tartib buzilmaydi).
+        private static bool SendQueued(string file)
         {
             try
             {
-                // ReadAllText BOM'ni olib tashlaydi, GetBytes esa qo'shmaydi — agentga toza UTF-8 boradi.
-                byte[] bytes = Encoding.UTF8.GetBytes(File.ReadAllText(file, Encoding.UTF8));
-
-                var http = (HttpWebRequest)WebRequest.Create(AgentQueuedUrl);
-                http.Method = "POST";
-                http.ContentType = "application/json; charset=utf-8";
-                http.Headers["Authorization"] = "Bearer " + AgentToken;
-                http.Timeout = QueuedTimeoutMs;
-                http.ReadWriteTimeout = QueuedTimeoutMs;
-                http.Proxy = null;
-                http.ContentLength = bytes.Length;
-
-                using (Stream requestStream = http.GetRequestStream())
-                {
-                    requestStream.Write(bytes, 0, bytes.Length);
-                }
-
-                using (var response = (HttpWebResponse)http.GetResponse())
-                {
-                    return FlushResult.Sent;
-                }
+                HttpWebRequest http = CreateRequest(AgentOutlookUrl, "POST", QueuedTimeoutMs);
+                WriteJson(http, File.ReadAllText(file));
+                http.GetResponse().Dispose();
+                File.Delete(file);
+                return true;
             }
             catch (WebException ex) when (ex.Response is HttpWebResponse r && r.StatusCode == HttpStatusCode.BadRequest)
             {
+                // 400 — fayl buzuq: chetga olinadi, navbat tiqilib qolmasin.
                 ex.Response.Dispose();
-                return FlushResult.Rejected;
+                File.Move(file, file + ".bad");
+                return true;
             }
             catch
             {
-                return FlushResult.Failed;
+                return false;
             }
-        }
-
-        // Oxirgi ma'lum policy. Kesh yo'q yoki buzilgan bo'lsa — null (chaqiruvchi fail-open qiladi).
-        private static PolicyReply LoadPolicyCache()
-        {
-            try
-            {
-                lock (PolicyCacheLock)
-                {
-                    if (!File.Exists(PolicyCachePath)) return null;
-                    return JsonConvert.DeserializeObject<PolicyReply>(File.ReadAllText(PolicyCachePath, Encoding.UTF8));
-                }
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        private static AgentReply Allow(string reason)
-        {
-            return new AgentReply { Block = false, Reason = reason };
         }
 
         // Nomlar agentdagi InjectorListener.OutlookMail bilan bir xil.
@@ -488,40 +384,18 @@ namespace ProFlowOutlookAddIn
         {
             [JsonProperty("block")] public bool Block { get; set; }
             [JsonProperty("reason")] public string Reason { get; set; }
-            // Agent JSON'ida yo'q — add-in o'zi qo'yadi: so'rov agentga umuman yetmadi (ulanish rad etildi).
             [JsonIgnore] public bool AgentUnreachable { get; set; }
         }
 
-        // Navbatdagi (agent yo'qligida bloklangan) xat: /outlook payload'i + asl vaqt va sabab.
-        // Agent qaytganda shu fayl o'zgarishsiz agentning POST /outlook/queued ga yuboriladi (FlushQueue).
-        private class QueuedMail : OutlookMailPayload
-        {
-            // Agentdagi DB.Now() formati: "yyyy-MM-dd HH:mm:ss" (lokal vaqt) — serverda asl yuborish vaqti ko'rinsin.
-            [JsonProperty("time")] public string Time { get; set; }
-            [JsonProperty("reason")] public string Reason { get; set; }
-        }
-
-        // Agentdagi InjectorListener /outlook/policy javobi. Shu shaklda policy.json ga ham yoziladi.
-        private class PolicyReply
-        {
-            // Add-in faqat shu bayroqqa qaraydi: true bo'lsa — agent bor bo'lsa AskAgent, yo'q bo'lsa blok + navbat.
-            // Agent javobida "blockIfOffline" ham bor, lekin u AGENT -> BACKEND aloqasi uchun (agentning o'z ishi),
-            // add-in uni o'qimaydi.
-            [JsonProperty("blockMode")] public bool BlockMode { get; set; }
-        }
-
-        // Outlook COM xususiyatlari kutilmaganda exception tashlaydi — xato bo'lsa default qaytaradi.
+        // COM xususiyatlari kutilmaganda exception tashlaydi.
         private static T SafeGet<T>(Func<T> getter)
         {
             try { return getter(); }
             catch { return default(T); }
         }
 
-        // Amaliy tekshiruv (RFC 5321 ning keng tarqalgan qismi; qo'shtirnoqli local qism va IP-domen qo'llanmaydi):
-        //   - aniq bitta "@", hech qayerda bo'shliq yo'q;
-        //   - local qism: 1..64 belgi, "." bilan boshlanmaydi/tugamaydi, ".." yo'q, maxsus belgilar ( ) < > [ ] : ; , \ " yo'q;
-        //   - domen: 1..253 belgi, kamida 2 bo'lak; har bo'lak 1..63 belgi, faqat harf/raqam/"-",
-        //     "-" bilan boshlanmaydi/tugamaydi; oxirgi bo'lak (TLD) kamida 2 belgi va faqat raqamdan iborat emas.
+        // Amaliy tekshiruv: bitta "@"; local qism 1..64, "."/".." chegaralari, maxsus belgisiz;
+        // domen kamida 2 bo'lak (harf/raqam/"-"), TLD kamida 2 belgi va faqat raqam emas.
         private static bool IsEmail(string s)
         {
             if (string.IsNullOrEmpty(s) || s.Length > 254) return false;
@@ -529,10 +403,7 @@ namespace ProFlowOutlookAddIn
             int at = s.IndexOf('@');
             if (at <= 0 || at != s.LastIndexOf('@')) return false;
 
-            string localPart = s.Substring(0, at);
-            string domainPart = s.Substring(at + 1);
-
-            return IsValidLocalPart(localPart) && IsValidDomain(domainPart);
+            return IsValidLocalPart(s.Substring(0, at)) && IsValidDomain(s.Substring(at + 1));
         }
 
         private static bool IsValidLocalPart(string local)
@@ -542,7 +413,6 @@ namespace ProFlowOutlookAddIn
 
             foreach (char c in local)
             {
-                // Faqat ASCII ko'rinadigan belgilar (33..126), bo'shliq va boshqaruv belgilari yo'q.
                 if (c <= ' ' || c > '~') return false;
                 if ("()<>[]:;,\\\"".IndexOf(c) >= 0) return false;
             }
@@ -558,7 +428,6 @@ namespace ProFlowOutlookAddIn
 
             foreach (string label in labels)
             {
-                // Bo'sh bo'lak — "a@.x", "a@x." yoki "a@x..y" holatlari.
                 if (label.Length == 0 || label.Length > 63) return false;
                 if (label[0] == '-' || label[label.Length - 1] == '-') return false;
 
@@ -569,21 +438,18 @@ namespace ProFlowOutlookAddIn
                 }
             }
 
-            // TLD: "a@x.c" yoki "a@1.2" — email emas. Punycode TLD ("xn--p1ai") raqam/"-" o'z ichiga olishi mumkin.
             string tld = labels[labels.Length - 1];
             if (tld.Length < 2) return false;
 
-            bool allDigits = true;
-            foreach (char c in tld) if (c < '0' || c > '9') { allDigits = false; break; }
-            return !allDigits;
+            foreach (char c in tld)
+                if (c < '0' || c > '9') return true;
+            return false;
         }
 
-        // Outlook.com'ning ichki manzili (outlook_<hex>@outlook.com) — foydalanuvchining haqiqiy emaili emas.
         private static bool IsInternalOutlookAddress(string s)
         {
-            if (string.IsNullOrEmpty(s)) return false;
-
-            return s.StartsWith("outlook_", StringComparison.OrdinalIgnoreCase)
+            return s != null
+                && s.StartsWith("outlook_", StringComparison.OrdinalIgnoreCase)
                 && s.EndsWith("@outlook.com", StringComparison.OrdinalIgnoreCase);
         }
 
@@ -594,8 +460,6 @@ namespace ProFlowOutlookAddIn
 
         private void ThisAddIn_Shutdown(object sender, System.EventArgs e)
         {
-            // Note: Outlook no longer raises this event. If you have code that
-            //    must run when Outlook shuts down, see https://go.microsoft.com/fwlink/?LinkId=506785
         }
 
         #region VSTO generated code

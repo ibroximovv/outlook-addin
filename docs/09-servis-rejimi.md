@@ -54,8 +54,7 @@ Konsol rejimi **saqlangan**: `ProFlowSvc.exe` ni o'zingiz ishga tushirsangiz, ha
 | 1 | `ProFlowSvc/Program.cs` | `Main` → `RunConsole` / `ServiceBase.Run`; umumiy yadro `StartSupervisor` / `StopSupervisor`; explorer kutish fon `Task`ga | `OnStart` ~30 s ichida qaytishi shart (aks holda xato 1053) |
 | 2 | `ProFlowSvc/SupervisorService.cs` (yangi) | `ServiceBase`: `OnStart`, `OnStop`, `OnShutdown` | Real `Service1.cs` |
 | 2 | `CommonUtils/AgentInfo.cs` | `ServiceName = "ProFlowSvc"` | svc, agent va installer bitta nomni ishlatadi |
-| 4 | `SupervisorService.OnCustomCommand` + `CommonUtils/SharedServices/HostService.cs` | Agent avval `ServiceController.ExecuteCommand(int)` (SCM), bo'lmasa named pipe | Real yo'l; pipe faqat konsol rejimi uchun |
-| 4 | `CommonUtils/CommonUtils.csproj` | Xuddi shu paket | `HostService` CommonUtils'da |
+| 4 | `SupervisorService.OnCustomCommand` + `CommonUtils/SharedServices/HostService.cs` | Buyruqlar SCM orqali (`sc.exe control ProFlowSvc <kod>`) keladi | Real yo'l: `ServiceController.ExecuteCommand(int)` |
 | 5 | `SupervisorService.OnSessionChange` + `Program.OnSessionEvent` | Logon → agent `-isLogon LOGON`, Unlock → `UNLOCK`, Logoff → 5 s kutib `start` | Real: sessiya hodisalari agentga uzatiladi |
 | 6 | `CommonUtils/UserSession.cs` (yangi) | Kirgan foydalanuvchini topish (`WTSQueryUserToken`), uning `%APPDATA%`, nomi, SID'i | Bitta joyda barcha Win32 chaqiruvlar |
 | 6 | `CommonUtils/DataPaths.cs` | `BaseRoot` = kirgan foydalanuvchi `%APPDATA%`; `ProgramDataRoot`; `AllProfileBaseRoots`; SYSTEM loglari → ProgramData | Agent SYSTEM bo'lsa ham DB foydalanuvchi profilida (real §6) |
@@ -87,11 +86,10 @@ Konsol rejimi **saqlangan**: `ProFlowSvc.exe` ni o'zingiz ishga tushirsangiz, ha
 |---|---|---|
 | **Svc logi** (`log.log`, `error.log`) | `%APPDATA%\ProFlowMock\Temp\Datagaze\<Y>\<M>\<D>\` + konsol oynasi | `C:\ProgramData\ProFlowMock\Temp\Datagaze\<Y>\<M>\<D>\` (konsol yo'q) |
 | **Agent logi** | Konsol oynasi + DB `Log`/`Error` jadvallari | DB `Log`/`Error` (oyna session 0 da, ko'rinmaydi). DB ishlamasa `ProgramData\...\agent.log` |
-| **HTTP logi** (`http.log`) | `%APPDATA%\...\Temp\Datagaze\...` | `C:\ProgramData\ProFlowMock\Temp\Datagaze\...` |
 | **DB** `core.dll` | `%APPDATA%\ProFlowMock\Public Cache\6CE6...\MainFolder\` | **Kirgan foydalanuvchining** `C:\Users\<user>\AppData\Roaming\ProFlowMock\Public Cache\6CE6...\MainFolder\` |
 | **Xat ilovalari** (`att\`) | `...\MainFolder\att\` | xuddi shu (foydalanuvchi profili) |
 | **Registry** | `HKCU\Software\ProFlowMock\DLP` | `HKLM\Software\ProFlowMock\DLP` |
-| **Event Viewer** → Windows Logs → Application | source `ProFlowMock` (agent xatolari va server aloqasi; source ro'yxatdan o'tgan bo'lsa) | + source `ProFlowSvc`: "service started/stopped successfully" (`ServiceBase.AutoLog`) |
+| **Event Viewer** → Windows Logs → Application | — | source `ProFlowSvc`: "service started/stopped successfully" (`ServiceBase.AutoLog`) |
 | **Agent oynasi** | Ko'rinadi | **Ko'rinmaydi** (session 0) — bu normal |
 
 > **Diqqat: yangi InstallationId.** Servis rejimida agent `InstallationId` ni HKLM'dan o'qiydi. U yerda hali qiymat yo'q, shuning uchun yangisi yaratiladi va server buni **yangi qurilma** deb ko'radi. Eski id'ni saqlab qolish kerak bo'lsa, servisni birinchi marta ishga tushirishdan oldin uni HKCU'dan HKLM'ga ko'chiring (admin PowerShell, siz kirgan akkauntdan):
@@ -111,12 +109,6 @@ Jarayonlar, ularning sessiyasi va egasi:
 
 ```powershell
 Get-CimInstance Win32_Process -Filter "Name like 'ProFlow%'" | ForEach-Object { [pscustomobject]@{ Name = $_.Name; PID = $_.ProcessId; Session = $_.SessionId; User = (Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User } } | Format-Table
-```
-
-Agentning DB logini Event Viewer'da ko'rish uchun source'ni bir marta ro'yxatdan o'tkazing (admin). Keyin agentni qayta ishga tushiring:
-
-```powershell
-New-EventLog -LogName Application -Source ProFlowMock
 ```
 
 ---

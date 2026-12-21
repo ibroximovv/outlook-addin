@@ -1,14 +1,12 @@
 ﻿<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <!-- UpgradeCode: mahsulot oilasining doimiy identifikatori — HECH QACHON o'zgartirilmaydi.
-       perMachine: admin bilan, butun kompyuter uchun (servis o'rnatish uchun shart). -->
+  <!-- UpgradeCode HECH QACHON o'zgartirilmaydi. perMachine — servis o'rnatish uchun shart. -->
   <Package Name="ProFlowMock"
            Manufacturer="Datagaze (mock)"
            Version="$(var.ProFlowVersion)"
            UpgradeCode="49B38C62-CDE5-445A-8781-FDA19E0F1670"
            Scope="perMachine">
 
-    <!-- Eski versiyani avval to'liq o'chiradi (default Schedule).
-         AllowSameVersionUpgrades: versiya oshirilmasa ham qayta build qilingan msi eskisini almashtiradi (ICE61 — kutilgan). -->
+    <!-- AllowSameVersionUpgrades: versiya oshirilmasa ham yangi msi eskisini almashtiradi (ICE61 ogohlantirishi kutilgan). -->
     <MajorUpgrade DowngradeErrorMessage="!(loc.DowngradeError)"
                   AllowSameVersionUpgrades="yes" />
 

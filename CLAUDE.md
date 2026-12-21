@@ -72,17 +72,21 @@ sc.exe start ProFlowSvc;  sc.exe control ProFlowSvc 130;  sc.exe stop ProFlowSvc
   `ProFlow/ServerContract.cs` da (server `errors[]` javoblaridan o'rganilgan) qo'yiladi.
 - **JSON:** serverga boradigan har maydonda `[JsonProperty("nom")]` (real loyihada obfuskatsiya sababli shart).
   `"OrginalName"` imlosi real kontraktdan — **tuzatmang**.
-- **Fail-open / offline blok:** Outlook add-in'da agent porti yopiq (3555) + keshdagi `blockMode=true` → **blok** va xat
-  `%LOCALAPPDATA%\ProFlowOutlook\queue\` ga, agent qaytgach fonda `POST /outlook/queued` ga ketadi. Agent timeout/xato →
+- **Fail-open / offline blok:** add-in agent tirik bo'lsa (har qanday HTTP javob) har xatni `/outlook` ga yuboradi.
+  Agent porti yopiq (3555) + keshdagi `blockMode=true` → **blok** va xat `%LOCALAPPDATA%\ProFlowOutlook\queue\` ga,
+  agent qaytgach fonda `POST /outlook` ga (`"queued": true` bilan, javobi kutilmaydi) ketadi. Agent timeout/xato →
   **ruxsat**. Agent backend'ga yeta olmasa — `outlook.blockIfOffline` (bu bayroqni faqat agent ishlatadi).
+- **Faqat real marshrut nomlari:** real agentda `/system`, `/telegram`, `/whatsapp`, `/outlook` bor (KNOWLEDGEBASE §4.7).
+  Add-in faqat `GET /system` (policy: `outlook.blockMode`) va `POST /outlook` ishlatadi. Yangi marshrut o'ylab topmang.
+  TAXMIN: real `/system` shakli, real `/outlook` ortiqcha maydonlarni qabul qilishi va real token — mentordan aniqlanadi.
 - **Xavfsizlik chegaralari:** mock o'z jarayonidan (`AgentInfo.KillList`: ProFlow) boshqa hech narsani o'ldirmaydi,
   kompyuterni o'chirmaydi. HKLM'ga faqat o'z kaliti `HKLM\Software\ProFlowMock\DLP` ga (servis rejimida) yozadi;
   fayl/papka/servis ACL'lariga tegmaydi. Bu chegaralarni buzadigan kod qo'shmang.
 - **Ikki rejim:** `ProFlowSvc` servis (LocalSystem) yoki konsol. Servis rejimini `UserSession.IsSystem` (jarayon SYSTEM)
   bilan aniqlang; "kirgan foydalanuvchi" (DB papkasi, register'dagi user/SID) — faqat `UserSession.Current`
   orqali, `Environment.UserName`/`%APPDATA%` orqali emas. Batafsil: `docs/09-servis-rejimi.md`.
-- `MainSender.KeepRejectedRows = true` — server `200 + errors[]` qaytarsa qatorlar **saqlanadi** (real agent o'chiradi).
-  Bu kontraktni o'rganish davri uchun ataylab.
+- Server `200 + errors[]` qaytarsa qatorlar real agent kabi **o'chiriladi** (`ServerRejected` logi qoladi).
+  Kontrakt xatosini o'sha log qatoridan ko'rib, `ServerContract.cs` ni tuzating.
 
 ## Foydalanuvchi bilan ishlash
 

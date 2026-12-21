@@ -1,16 +1,10 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <!--
-    Konfiguratsiya: o'rnatishda server manzilini berish.
-    Ishlatish: msiexec /i ProFlowMockSetup.msi SERVERIP=192.168.100.21
-    Ustuvorlik (agent tomonida): -ip argumenti -> srvad.tc -> registry serverList -> AgentInfo.ServerAddressList.
-    Installer -ip ni [SERVERIP] orqali beradi, shuning uchun u eng yuqori ustuvorlik.
+    Server manzili: msiexec /i ProFlowMockSetup.msi SERVERIP=192.168.100.21
+    Installer uni agentga -ip orqali beradi — eng yuqori ustuvorlik.
   -->
   <Fragment>
-    <!--
-      Public property (katta harf = buyruq qatoridan beriladi).
-      Qiymati: avval registry'dan (remember-property: repair/upgrade da eski manzil saqlanadi),
-      topilmasa default — AgentInfo.ServerAddressList bilan bir xil.
-    -->
+    <!-- Avval registry'dan (repair/upgrade da eski manzil saqlanadi), topilmasa default. -->
     <Property Id="SERVERIP" Value="87.192.248.251">
       <RegistrySearch Id="SearchServerIP"
                       Root="HKLM"
@@ -20,8 +14,7 @@
     </Property>
 
     <ComponentGroup Id="ProFlowConfig" Directory="INSTALLFOLDER">
-      <!-- serverList ni HKLM ga yozamiz: real agent ham shu qiymatni registry'dan o'qiydi.
-           Mock chegarasi: faqat o'z kaliti (Software\ProFlowMock\DLP). KeyPath="yes" — shu qiymat Component'ning "kaliti". -->
+      <!-- Mock faqat o'z kalitiga yozadi (Software\ProFlowMock\DLP). -->
       <Component Id="ServerListRegistry" Guid="*">
         <RegistryValue Root="HKLM"
                        Key="Software\ProFlowMock\DLP"

@@ -21,7 +21,7 @@ Mock faqat Outlook yo'lini saqlaydi, shuning uchun policy'dan faqat ikki bo'lim 
 
 | JSON kaliti | Klass | Muhim maydonlar |
 |---|---|---|
-| `sender` | `SenderRule` | `uploadPeriodInMinutes` (2), `debugUploadPeriodInSeconds` (faqat mock), `uploadItemsCount` (50), `autonomyPeriodInDays` (7) |
+| `sender` | `SenderRule` | `uploadPeriodInMinutes` (2), `uploadItemsCount` (50), `autonomyPeriodInDays` (7) |
 | `outlook` | `BlockRule` | `blockMode`, `blockIfOffline` — `InjectorListener` faqat `blockIfOffline` ni ishlatadi (backend yetib bo'lmaganda) |
 
 Real serverda alohida `outlook` moduli yo'q: `Normalize` `webcontrol.SMTP=true` bo'lsa `webcontrol`ning

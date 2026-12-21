@@ -7,13 +7,12 @@ namespace ProFlow.controllers;
 /// <summary>Real: ServerControl.GetServerAddress() — ro'yxatdan birinchi javob berganini tanlaydi.</summary>
 public static class ServerControl
 {
-    /// <summary>Ustuvorlik: -ip argumenti -> srvad.tc fayli -> registry serverList -> AgentInfo.ServerAddressList.</summary>
-    // Qaysi serverlarga ulanish mumkinligini aniqlaydi (ustuvorlik bo'yicha birinchi topilgan manba).
+    // Ustuvorlik: -ip argumenti -> srvad.tc fayli -> registry serverList -> AgentInfo.ServerAddressList.
     public static List<string> LoadServerList(string ipArg)
     {
-        string raw = null;
         var srvad = Path.Combine(AppContext.BaseDirectory, "srvad.tc");
 
+        string raw;
         if (!string.IsNullOrWhiteSpace(ipArg)) raw = ipArg;
         else if (File.Exists(srvad)) raw = File.ReadAllText(srvad);
         else raw = DlpRegistry.Read("serverList");
@@ -22,7 +21,7 @@ public static class ServerControl
         return raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
     }
 
-    // Ro'yxatdagi serverlarni :3501 ga TCP ulanib tekshiradi, birinchi javob berganini tanlaydi va eslab qoladi.
+    // :3501 ga TCP ulanib ko'radi. Hech biri javob bermasa — oxirgi ma'lum yoki birinchisi.
     public static string GetServerAddress(List<string> servers)
     {
         foreach (var s in servers)
@@ -34,11 +33,9 @@ public static class ServerControl
             }
             DB.WriteLog($"Server {s}:{AgentInfo.ApiPort} javob bermadi.");
         }
-        // Hech biri javob bermasa — oxirgi ma'lum yoki birinchisi
         return AgentConfiguration.Get("serverAddress") ?? servers.First();
     }
 
-    // Port ochiqmi — berilgan vaqt ichida TCP ulanish o'rnatila oladimi.
     private static bool TcpProbe(string host, int port, int timeoutMs)
     {
         try

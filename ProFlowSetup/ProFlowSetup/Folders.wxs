@@ -1,28 +1,21 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <!--
-    Papkalar daraxti.
-    Real: %ProgramData%\Public Cache\{53354523-0919-4b2a-ba62-1a0368b63362}\{204673cf-7234-4a69-b383-04e380efcaa4}\
-    Mock: real bilan bir kompyuterda to'qnashmasligi uchun boshqa GUID'lar va ProFlowMock ildizi ishlatiladi.
-    (Real agent va mock bir Windows'da bo'lishi mumkin.)
+    Real: %ProgramData%\Public Cache\{53354523-...}\{204673cf-...}\
+    Mock: real agent bilan bir kompyuterda to'qnashmasligi uchun boshqa GUID'lar va ProFlowMock ildizi.
   -->
   <Fragment>
-    <!-- C:\ProgramData -->
     <StandardDirectory Id="CommonAppDataFolder">
-      <!-- C:\ProgramData\ProFlowMock  (servis logi shu yerda: ...\ProFlowMock\Temp\Datagaze\...) -->
+      <!-- C:\ProgramData\ProFlowMock (servis logi ham shu yerda) -->
       <Directory Id="ProFlowRootFolder" Name="ProFlowMock">
-        <!-- C:\ProgramData\ProFlowMock\Public Cache -->
         <Directory Id="PublicCacheFolder" Name="Public Cache">
-          <!-- ...\Public Cache\{D1BD...} — mock "vendor" papkasi (real: {53354523-...}) -->
           <Directory Id="VendorGuidFolder" Name="{D1BD7F64-5BFF-4463-8491-5C44CD29250D}">
-            <!-- ...\{42A850C0...} — o'rnatish papkasi: exe'lar, DLL'lar shu yerda (real: {204673cf-...}) -->
+            <!-- O'rnatish papkasi: exe va DLL'lar -->
             <Directory Id="INSTALLFOLDER" Name="{42A850C0-D785-4F25-AF04-9F1E4113B70A}">
-              <!-- ...\INSTALLFOLDER\runtimes\win-x64\native\ — e_sqlite3.dll uchun (SQLite native kutubxona) -->
               <Directory Id="RuntimesFolder" Name="runtimes">
                 <Directory Id="RuntimesWinX64Folder" Name="win-x64">
                   <Directory Id="RuntimesNativeFolder" Name="native" />
                 </Directory>
-                <!-- ...\runtimes\win\lib\net10.0\ — deps.json shu yerdan System.ServiceProcess.ServiceController
-                     va System.Diagnostics.EventLog ni qidiradi. Bu papka bo'lmasa servis 'FileNotFound' bilan yiqiladi. -->
+                <!-- Bu papka bo'lmasa servis 'FileNotFound' bilan yiqiladi (deps.json shu yerdan qidiradi). -->
                 <Directory Id="RuntimesWinFolder" Name="win">
                   <Directory Id="RuntimesWinLibFolder" Name="lib">
                     <Directory Id="RuntimesWinLibNet10Folder" Name="net10.0" />

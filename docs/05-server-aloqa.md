@@ -1,7 +1,8 @@
 # 5. Server bilan aloqa
 
-Kod: `ClientUtils/ClientUtils/` (`DlpApiClient`, `Auth/AgentAuth`, `CertificatePinning`,
-`HttpLoggingHandler`, `Models`) va `ProFlow/ProFlow/` (`MainSender`, `ServerContract`, `controllers/ServerControl`). Realdagi Socket.IO mockda yo'q.
+Kod: `ClientUtils/ClientUtils/` (`DlpApiClient`, `DlpSocketClient`, `Auth/AgentAuth`, `CertificatePinning`,
+`Models`) va `ProFlow/ProFlow/` (`MainSender`, `ServerContract`, `controllers/ServerControl`). Socket.IO faqat ulanish
+("online") sifatida bor, buyruqlari yo'q. Pastdagi [Socket.IO](#socketio--dashboarddagi-online) bo'limiga qarang.
 
 ## Server tanlash
 
@@ -16,9 +17,11 @@ Server avvalgi startdagidan farq qilsa, `authKey` va `dlpPolicy` keshi tozalanad
 | Port | Protokol | Nima |
 |---|---|---|
 | 3501 | **HTTPS** | REST API (`https://<host>:3501/api/client/...`) |
+| 3503 | **wss** | Socket.IO (`wss://<host>:3503/socket.io/?EIO=4&transport=websocket`) |
 | 3504 | HTTP | `GET /health` → `{"status":true,"message":"OK"}` |
 
-**SPKI pinning** (`CertificatePinning.cs`): server sertifikati self-signed (`CN=Datagaze`). CA zanjiri va nom
+**SPKI pinning** (`CertificatePinning.cs`, REST uchun `CreateHandler`, socket uchun `ValidateSocket`). 3501 va 3503
+portlarida bitta sertifikat turadi, shuning uchun pin ham bitta. Server sertifikati self-signed (`CN=Datagaze`). CA zanjiri va nom
 **tekshirilmaydi**; o'rniga `SHA-256(SubjectPublicKeyInfo)` base64 `AgentInfo.ServerSpkiSha256` ro'yxatida bo'lishi shart.
 Ro'yxatda real server (alpha) pin'i. Pin mos kelmasa — ulanish rad etiladi va haqiqiy
 pin `Error` jadvaliga yoziladi (sertifikat almashsa yangi pin shu yerdan olinadi).
@@ -28,8 +31,6 @@ Pin'ni qo'lda hisoblash:
 ```
 openssl x509 -pubkey -noout -in cert.pem | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | base64
 ```
-
-**HttpLoggingHandler** — har REST so'rov/javob `HttpLog` jadvaliga (va Event Log ID 4000). Tokenlar logda qisqartiriladi.
 
 ## Autentifikatsiya (JWT)
 
@@ -43,9 +44,14 @@ openssl x509 -pubkey -noout -in cert.pem | openssl pkey -pubin -outform DER | op
    success:true  + errors[], token yo'q        -> validatsiya xatosi (majburiy maydon yetishmaydi)
 3. token -> Configurations.authKey
 4. Har so'rovda:  Authorization: <xom JWT>        ("Bearer" so'zisiz!)
-5. 401 -> authKey = null -> keyingi send cycle'da qayta register (refresh yo'q)
+   Socket.IO'da:  CONNECT paketi 40{"token":"<xom JWT>"}  (URL'da emas)
+5. 401 (yoki socket 44 Unauthorized) -> authKey = null -> keyingi send cycle'da qayta register (refresh yo'q)
 6. autonomyPeriodInDays (default 7) dan uzoq offline -> authKey tozalanadi
 ```
+
+JWT (HS256) **24 soat** yashaydi (`exp` = `iat` + 24 soat; claim'lar: `clientId`, `computerId`, `rule`, `agentVersion`,
+`pcId`). Agent har startda qayta ro'yxatdan o'tadi va yangi token oladi. Uzoq ishlasa, eskirgan token birinchi
+401 dan keyin almashadi.
 
 Muhim: v1 maydonlari **bosh harf bilan** (`PCid`, `UserName`, `HostName`...). Server xodimni `UserName@HostName`
 bo'yicha topadi — bu qiymat har startda bir xil bo'lishi kerak. Eski v3 (`/api/v3/...`, kichik harfli maydonlar,
@@ -69,10 +75,10 @@ Multipart **qayta urinilmaydi** — qatorlar jadvalda qoladi, keyingi siklda yan
 
 ```
 Start: darhol birinchi sikl; keyingisi sikl TUGAGACH + sender.uploadPeriodInMinutes (min 1)
-       (mock: sender.debugUploadPeriodInSeconds > 0 bo'lsa soniyalarda)
 Sikl:
   1. health check -> IsServerHealthy (o'zgarsa log). Offline -> CheckAutonomy, return (hodisalar DB'da qoladi)
   2. authKey yo'q -> Register()
+  2a. socket uzilgan -> Socket.ConnectAsync (44 Unauthorized bo'lsa authKey tozalanadi va sikl tugaydi)
   3. har kanal (Channels.All: Log, Error, Email): bitta batch
        JSON: 1000 qator; multipart: sender.uploadItemsCount (default 50)
        multipart'da qatorlar IsBlocked bo'yicha 2 guruhga bo'linadi (isBlocked butun so'rov uchun bitta qiymat)
@@ -80,11 +86,45 @@ Sikl:
                   ServerContract.Apply(kanal, qator)
   4. natija:
        200 + success, errors[] bo'sh -> DELETE (Log/Error: IsRead=1), ilova fayllari o'chiriladi
-       200 + errors[]   -> "ServerRejected"; KeepRejectedRows=true bo'lsa qatorlar QOLADI (real agent o'chiradi!)
+       200 + errors[]   -> "ServerRejected" logi, qatorlar baribir o'chiriladi (real agent kabi)
        boshqa           -> "Yuborilmadi", keyingi siklgacha qoladi
 ```
 
 Bir vaqtda faqat bitta sikl (`Interlocked`). `TriggerNow()` — keyingi siklni darhol boshlash.
+
+## Socket.IO — dashboard'dagi "online"
+
+Dashboard'ning Controlled employees sahifasidagi online belgisi **Socket.IO ulanishiga** bog'liq. REST so'rovlar faqat
+"Last connection" ni yangilaydi. Buni 2026-12-21 da alpha'da tekshirdik: REST ishlab turgan, lekin socket'i yo'q agent
+kulrang (offline) ko'rindi. Faqat socket ulanishi ochilganda yashil (online) bo'ldi.
+
+Kod: `ClientUtils/DlpSocketClient.cs` (o'zimiz yozgan minimal klient, NuGet paketsiz), ulash `MainSender` siklida,
+uzish `Agent.Stop` da.
+
+```
+klient: wss://<host>:3503/socket.io/?EIO=4&transport=websocket   (SPKI pinning)
+server -> 0{"sid":..,"pingInterval":25000,"pingTimeout":20000,..}   Engine.IO OPEN
+klient -> 40{"token":"<JWT>"}                                       CONNECT + JWT
+server -> 40{"sid":".."}                                            qabul -> dashboard'da ONLINE
+        | 44{"message":"Unauthorized","data":"{\"content\":\"Invalid token\"}"}   token eskirgan
+        | 44{"message":"Unauthorized","data":"{\"content\":\"Please provide a valid token\"}"}   token yo'q
+server -> 2   klient -> 3                                           har 25 s ping/pong
+server -> 42["event",data]                                          buyruq (mockda faqat logga yoziladi)
+klient -> 41 + WS close                                             Agent.Stop -> dashboard'da OFFLINE
+```
+
+| Holat | Mock nima qiladi |
+|---|---|
+| Ulandi | `Socket.IO ulandi: ... — dashboard'da agent online.` (yashil) |
+| `44 Unauthorized` | log, `authKey` tozalanadi. Keyingi sikl qayta register qiladi va ulanadi |
+| Serverdan 45 s (`pingInterval + pingTimeout`) hech narsa kelmadi yoki server yopdi | `Socket.IO uzildi: ...` (sariq). Keyingi siklda qayta ulanadi, shungacha (default 2 daqiqa) dashboard'da offline |
+| Agent to'xtatildi (Ctrl+C) | `41` + WS close, dashboard darhol offline |
+| Agent o'ldirildi (servis `KillAgent`) | OS TCP'ni yopadi, server buni darhol sezadi |
+| Buyruq (`42[...]`) | `Socket.IO: serverdan '<event>' buyrug'i keldi — mockda ishlanmaydi`. Javob (`cmd_response`) yuborilmaydi |
+
+**Real agentdan farqi:** realda buyruqlar (`polytic`, `cleanAgent`, `cmd`, `getLog`, `remoteAgent`, `getWebcam`,
+`UsbDeviceAdd`) `SocketController` da bajariladi va `cmd_response` bilan tasdiqlanadi, trafik `SocketLog` jadvaliga
+yoziladi. Mockda bularning hech biri yo'q: ulanish/uzilish oddiy `Log` jadvaliga va konsolga chiqadi.
 
 ## `ServerContract.cs` — lokal qator → real server shakli
 

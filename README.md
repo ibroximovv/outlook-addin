@@ -3,8 +3,9 @@
 Bu **Datagaze ProFlow DLP agentining o'quv nusxasi (mock)**, faqat **Outlook (classic)** xatlarini nazorat qilish
 yo'li qoldirilgan: Outlook add-in → agent (`localhost:3555/outlook`) → backend (alpha) → `block` / ruxsat.
 
-USB, fayl nusxalash, web, print, clipboard, helper, simulyator va Socket.IO **olib tashlangan**.
-Ular qanday ishlashi kod izohlarida ("Real: ...") qisqa eslatib o'tilgan.
+USB, fayl nusxalash, web, print, clipboard, helper va simulyator **olib tashlangan**.
+Ular qanday ishlashi kod izohlarida ("Real: ...") qisqa eslatib o'tilgan. Socket.IO faqat ulanish sifatida bor:
+dashboard'dagi "online" belgisi shunga bog'liq. Socket buyruqlari mockda yo'q.
 
 > Server — **alpha** (`AgentInfo.ServerAddressList` = `87.192.248.251`), v1 API (`/api/client/...`), HTTPS,
 > SPKI pinning, JWT. Boshqa server uchun agentga `-ip <ip>` bering.
@@ -49,9 +50,9 @@ Servis sifatida o'rnatish: [docs/09-servis-rejimi.md](docs/09-servis-rejimi.md).
 
 | Qism | Real agentda | Mockda |
 |---|---|---|
-| Servis | Windows service, `ServiceController.ExecuteCommand(int)` | Konsol (named pipe `ProFlowMock.SvcCommands`) yoki servis |
+| Servis | Windows service, `ServiceController.ExecuteCommand(int)` | Konsol yoki servis (buyruqlar faqat servisda: `sc.exe control`) |
 | Agent | WinExe, LocalSystem | Konsol oyna (loglar ko'rinsin) yoki servis ostida SYSTEM |
-| Server aloqasi | HTTPS :3501 + wss :3503, SPKI pin | HTTPS :3501, SPKI pin; **socket yo'q** |
+| Server aloqasi | HTTPS :3501 + wss :3503, SPKI pin | HTTPS :3501 + wss :3503, SPKI pin; socket **faqat "online" uchun** (buyruqlarsiz) |
 | Outlook | VSTO add-in (net48) | VSTO add-in (net462) — **haqiqiy**, `ProFlowOutlookAddIn` |
 | Boshqa modullar, helper | bor | **yo'q** |
 | Registry | `HKLM\SOFTWARE\Datagaze\DLP` | `HKCU\Software\ProFlowMock\DLP` (servisda `HKLM\Software\ProFlowMock\DLP`) |
@@ -92,12 +93,15 @@ Javob: { "block": true|false, "reason": "..." }
 ```
 
 - `block=true` → add-in `Cancel = true` qiladi va inglizcha oyna ko'rsatadi ("Your message was not sent").
-- Agent javob bermasa, timeout (10 s) yoki 401/500 — add-in **fail-open** (xat ketadi).
+- Agent timeout (10 s) yoki 401/500 — add-in **fail-open** (xat ketadi).
+- Agent umuman yo'q (3555 yopiq) — keshdagi `blockMode` hal qiladi: `true` → blok va xat
+  `%LOCALAPPDATA%\ProFlowOutlook\queue\` ga (agent qaytgach fonda `POST /outlook`, `"queued": true`), `false` → xat ketadi.
+  Policy'ni add-in `GET /system` dan oladi. Faqat real agentdagi marshrut nomlari ishlatiladi (KNOWLEDGEBASE §4.7).
 - Qarorni **backend** beradi: agent xatni darhol `POST /api/client/data/email` ga (realtime) yuboradi va javobdagi
-  `block` ni qaytaradi. Backend yetib bo'lmasa — xat lokal `Email` jadvaliga yoziladi (send cycle keyin yuboradi),
-  qaror esa `outlook.blockIfOffline` bo'yicha.
-- `ServerRejected`: server maydonni tanimasa HTTP 200 + `errors[]`. Mockda `MainSender.KeepRejectedRows = true` —
-  qatorlar saqlanadi (real agent o'chiradi); tuzatish — `ServerContract.cs`.
+  `block` ni qaytaradi. Backend yetib bo'lmasa (yoki oxirgi health check uni o'lik degan bo'lsa — 8 s kutilmaydi) —
+  xat lokal `Email` jadvaliga yoziladi (send cycle keyin yuboradi), qaror esa `outlook.blockIfOffline` bo'yicha.
+- `ServerRejected`: server maydonni tanimasa HTTP 200 + `errors[]` — qatorlar baribir o'chiriladi (real agent kabi);
+  tuzatish — `ServerContract.cs`.
 
 Batafsil: [docs/07-outlook.md](docs/07-outlook.md).
 
@@ -111,7 +115,6 @@ Batafsil: [docs/07-outlook.md](docs/07-outlook.md).
 SELECT Time, Process, Message FROM Log ORDER BY Id DESC LIMIT 50;
 SELECT Time, Sender, Subject, IsBlocked, Reason FROM Email;   -- backend yetmaganda navbatdagi xatlar
 SELECT Key, substr(Value,1,80) FROM Configurations;
-SELECT Time, Method, Url, Status, DurationMs FROM HttpLog ORDER BY Id DESC LIMIT 30;
 ```
 
 Hammasini noldan boshlash: `%APPDATA%\ProFlowMock` papkasini va `HKCU\Software\ProFlowMock` ni o'chiring.

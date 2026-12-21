@@ -7,7 +7,7 @@ Paket: `Microsoft.Data.Sqlite`. **ORM yo'q** — hamma narsa parametrli raw SQL.
 
 - Jarayonda **bitta ulanish**, barcha chaqiruvlar bitta `lock` ostida (reentrant). Ikkinchi ulanish ochmang.
 - **WAL** rejimi + `busy_timeout`.
-- `Open(path, runCleanup)`: papka yaratadi → WAL → `DbSchema.EnsureTables()` → `ApplyAddedColumns()` → `Cleanup()`.
+- `Open()`: papka yaratadi → WAL → `DbSchema.EnsureTables()` → `ApplyAddedColumns()` → `Cleanup()`.
 
 | Metod | Vazifa |
 |---|---|
@@ -15,11 +15,9 @@ Paket: `Microsoft.Data.Sqlite`. **ORM yo'q** — hamma narsa parametrli raw SQL.
 | `Scalar(sql, params)` | bitta qiymat (`DBNull` → `null`) |
 | `Query(sql, params)` | `List<Dictionary<string, object>>` |
 | `Insert(table, dict)` | lug'atdan INSERT, yangi `Id` qaytaradi (qiymatlar doim parametr) |
-| `InTransaction(func)` | Commit / Rollback |
 | `Now()` | `yyyy-MM-dd HH:mm:ss` — barcha jadvallarda bir xil format |
-| `WriteLog(msg)` | konsol + `Log` jadvali (DB ishlamasa matnli fayl) + kerak bo'lsa Event Log |
-| `WriteError(src, ex)` | qizil konsol + `Error` jadvali + Event Log |
-| `WriteHttpLog(...)` | `HttpLog` (serverga yuborilmaydi; aks holda cheksiz aylanish) |
+| `WriteLog(msg)` | konsol + `Log` jadvali (DB ishlamasa matnli fayl) |
+| `WriteError(src, ex)` | qizil konsol + `Error` jadvali |
 | `Event(msg, blocked)` | muhim qaror: yashil/sariq konsol + `Log` |
 
 Parametrlar kortej bilan: `DB.Query("SELECT * FROM T WHERE Id = @id", ("@id", 5))`.
@@ -37,7 +35,7 @@ Uch qoida — sxema o'zgarishi **faqat** shu yerdan:
 
 Hozirgi `AddedColumns`: `Email.Files`.
 
-Hozirgi `ConfigurationKeys`: `dlpPolicy`, `authKey`, `pcId`, `serverAddress`, `lastSuccessfulConnect`.
+Hozirgi `ConfigurationKeys`: `dlpPolicy`, `authKey`, `serverAddress`, `lastSuccessfulConnect`.
 
 ### Retention (`Cleanup`, faqat agent startida)
 
@@ -51,7 +49,6 @@ Hozirgi `ConfigurationKeys`: `dlpPolicy`, `authKey`, `pcId`, `serverAddress`, `l
 |---|---|---|---|
 | `Configurations` | `AgentConfiguration` | — | Key/Value kesh |
 | `Log`, `Error` | `DB.WriteLog/WriteError` | `log` | JSON, yuborilgach `IsRead=1` |
-| `HttpLog` | `HttpLoggingHandler` | — (diagnostika) | |
 | `Email` | InjectorListener (backend yetmaganda) | `email` | multipart |
 
 Jadval ↔ kanal xaritasi: `CommonUtils/CommonUtils/Db/Channels.cs` (`ChannelDef(Table, ServerChannel, Multipart, MarkReadOnly)`).
@@ -70,6 +67,5 @@ Jadval ↔ kanal xaritasi: `CommonUtils/CommonUtils/Db/Channels.cs` (`ChannelDef
 SELECT Time, Process, Message FROM Log ORDER BY Id DESC LIMIT 50;
 SELECT Time, Source, Message FROM Error ORDER BY Id DESC LIMIT 20;
 SELECT Key, substr(Value,1,80), UpdatedAt FROM Configurations;
-SELECT Time, Method, Url, Status, DurationMs FROM HttpLog ORDER BY Id DESC LIMIT 30;
 SELECT Time, Sender, Subject, IsBlocked, Reason FROM Email;   -- yuborilmagan xatlar (yuborilgach o'chadi)
 ```

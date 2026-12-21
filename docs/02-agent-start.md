@@ -3,12 +3,12 @@
 ## Supervisor (`ProFlowSvc`)
 
 1. Argument: `-ip <server>` (ixtiyoriy) — agentga uzatiladi.
-2. Fonda: buyruq pipe'i (`CommandPipeLoop`) va xotira watchdog'i (`WatchdogLoop`).
+2. Fonda: xotira watchdog'i (`WatchdogLoop`).
 3. `explorer.exe` paydo bo'lguncha kutadi (real: foydalanuvchi sessiyasi bo'lishi kerak).
 4. `ProFlow.exe -isLogon start [-ip X]` ni ishga tushiradi. Agent chiqsa — **1 s dan keyin qayta** ishga tushiradi
    (agentni "o'chmas" qiladigan mexanizm). `_stopRequested=true` bo'lsa qayta ishga tushirmaydi.
 5. Watchdog (mockda har 1 daqiqa, real 30 daqiqa): agent > 2048 MB → restart (realda helper ham; mockda yo'q).
-6. Buyruqlar (`HostService.Commands`):
+6. Buyruqlar (`HostService.Commands`, faqat servis rejimida: `sc.exe control ProFlowSvc <kod>`):
 
 | Kod | Nomi | Servis nima qiladi (mock) |
 |---|---|---|
@@ -46,18 +46,20 @@ Qadamlar tartibi muhim — har biri keyingisiga zamin:
 
 ```
 Api = new DlpApiClient(server); Api.Unauthorized += OnUnauthorized   // 401 -> authKey = null
-Register(force: true)              // POST /api/client/create -> token -> Configurations.authKey
+Socket.Unauthorized += OnUnauthorized                                // socket 44 Unauthorized -> authKey = null
+Register()                         // POST /api/client/create -> token -> Configurations.authKey
 FetchPolicy()                      // GET /api/client/config -> DlpRule.Load + kesh (sender, outlook)
 InjectorListener.Start()           // :3555/outlook — Outlook add-in shu yerga yuboradi
-MainSender.Start()                 // send cycle: Log, Error, Email
+MainSender.Start()                 // send cycle: Socket.IO ulash ("online"), Log, Error, Email
 ```
 
 - Server offline bo'lsa `Register`/`FetchPolicy` hech narsa qilmaydi; keshdagi policy ishlatiladi, register esa send
   cycle'da qayta uriniladi. **Policy faqat agent startida** olinadi (servisga 135 yuborilsa agent restart bo'ladi va
   policy qayta olinadi).
-- Realda bu yerda yana: update check, USB reconcile, `RunModules` (modul kalitlari), helper, Socket.IO, process watcher —
-  mockda olib tashlangan.
+- Realda bu yerda yana: update check, USB reconcile, `RunModules` (modul kalitlari), helper, process watcher —
+  mockda olib tashlangan. Socket.IO mockda faqat ulanish sifatida bor (buyruqlarsiz). Uni `MainSender` sikli ulaydi:
+  [05-server-aloqa.md](05-server-aloqa.md#socketio--dashboarddagi-online).
 
 ## To'xtash (`Agent.Stop`)
 
-`MainSender.Stop` → `InjectorListener.Stop`.
+`MainSender.Stop` → `Socket.Disconnect` (`41` + WS close, dashboard darhol offline) → `InjectorListener.Stop`.

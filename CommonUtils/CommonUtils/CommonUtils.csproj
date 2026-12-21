@@ -7,11 +7,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Real agentdagidek: Microsoft.Data.Sqlite + e_sqlite3. ORM yo'q — faqat qo'lda yozilgan SQL. -->
+    <!-- Real agentdagidek: Microsoft.Data.Sqlite, ORM yo'q. -->
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
-    <!-- Real: agent servisga ServiceController.ExecuteCommand(int) bilan buyruq yuboradi (HostService) -->
-    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.15" />
   </ItemGroup>
 
 </Project>
