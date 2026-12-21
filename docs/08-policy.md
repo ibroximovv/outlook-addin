@@ -22,10 +22,10 @@ Mock faqat Outlook yo'lini saqlaydi, shuning uchun policy'dan faqat ikki bo'lim 
 | JSON kaliti | Klass | Muhim maydonlar |
 |---|---|---|
 | `sender` | `SenderRule` | `uploadPeriodInMinutes` (2), `uploadItemsCount` (50), `autonomyPeriodInDays` (7) |
-| `outlook` | `BlockRule` | `blockMode`, `blockIfOffline` — `InjectorListener` faqat `blockIfOffline` ni ishlatadi (backend yetib bo'lmaganda) |
+| `outlook` | `BlockRule` | `blockIfOffline` (backend yetib bo'lmaganda; `/system` da `isBlockIfOffline`), `enabled` (`Normalize` qo'yadi; `/system` da `outlook`) |
 
 Real serverda alohida `outlook` moduli yo'q: `Normalize` `webcontrol.SMTP=true` bo'lsa `webcontrol`ning
-`blockMode` / `blockIfOffline` qiymatlaridan `outlook` bo'limini yasaydi (taxmin). Server `outlook` yuborsa — o'shasi.
+`blockIfOffline` qiymatidan `outlook` bo'limini yasaydi (taxmin). Server `outlook` yuborsa — o'shasi.
 
 ## Policy qachon yangilanadi
 

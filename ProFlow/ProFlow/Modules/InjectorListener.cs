@@ -12,10 +12,12 @@ namespace ProFlow.Modules;
 /// <summary>
 /// Agent ichidagi HTTP server http://localhost:3555/ — Outlook add-in (ThisAddIn.cs) faqat shu yerga murojaat qiladi.
 /// Himoya — statik token ("Authorization: Bearer ..."): sir emas, begona dastur tasodifan ulanmasin deb.
-///   GET  /system  — {"outlook":{"blockMode","blockIfOffline"}}; add-in blockMode'ni keshlaydi.
+///   GET  /system  — {"blockMessage","isBlockIfOffline","whatsapp","telegram","outlook","extensions"}
+///                   (real agent javobidan olingan shakl); add-in isBlockIfOffline'ni keshlaydi.
 ///   POST /outlook — "shu xatni yuborsam bo'ladimi?" -> {block, reason}; "queued": true — navbatdagi (allaqachon bloklangan) xat.
 /// Real (KNOWLEDGEBASE §4.7): HTTP + WebSocket, /system, /telegram, /whatsapp, /outlook.
-/// TAXMIN: real /system shakli va real /outlook "queued", "time", "reason" ni qanday qabul qilishi — mentordan tekshiriladi.
+/// Real /system Content-Type'da charset yo'q (PowerShell 5.1 kirillni buzib ko'rsatadi). Mock: charset=utf-8.
+/// TAXMIN: real /outlook "queued", "time", "reason" ni qanday qabul qilishi — mentordan tekshiriladi.
 /// </summary>
 public static class InjectorListener
 {
@@ -89,14 +91,16 @@ public static class InjectorListener
             }
             else if (path == "/system")
             {
-                // Qiymatlar server config'idan (DlpRule.Outlook). blockIfOffline add-in uchun emas — diagnostika.
-                Write(ctx, 200, new
+                // Real agent javobi bilan bir xil tekis shakl. Mock: whatsapp/telegram modullari yo'q — false.
+                var outlook = DlpRule.Current.Outlook;
+                Write(ctx, 200, new SystemInfo
                 {
-                    outlook = new
-                    {
-                        blockMode = DlpRule.Current.Outlook.BlockMode,
-                        blockIfOffline = DlpRule.Current.Outlook.BlockIfOffline,
-                    },
+                    BlockMessage = AgentInfo.BlockMessage,
+                    IsBlockIfOffline = outlook.BlockIfOffline,
+                    Whatsapp = false,
+                    Telegram = false,
+                    Outlook = outlook.Enabled,
+                    Extensions = AgentInfo.OutlookExtensions,
                 });
             }
             else
@@ -268,6 +272,17 @@ public static class InjectorListener
         [JsonProperty("OrginalName")] public string OrginalName { get; set; }
         [JsonProperty("Id")] public string Id { get; set; }
         [JsonProperty("Path")] public string Path { get; set; }
+    }
+
+    // GET /system javobi. Nomlar real agent javobidan — o'zgartirmang.
+    public class SystemInfo
+    {
+        [JsonProperty("blockMessage")] public string BlockMessage { get; set; }
+        [JsonProperty("isBlockIfOffline")] public bool IsBlockIfOffline { get; set; }
+        [JsonProperty("whatsapp")] public bool Whatsapp { get; set; }
+        [JsonProperty("telegram")] public bool Telegram { get; set; }
+        [JsonProperty("outlook")] public bool Outlook { get; set; }
+        [JsonProperty("extensions")] public string Extensions { get; set; }
     }
 
     // Nomlar add-in'dagi OutlookMailPayload bilan bir xil. queued/time/reason — faqat navbatdagi xatda.

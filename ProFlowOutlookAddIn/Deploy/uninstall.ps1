@@ -1,4 +1,4 @@
-# uninstall.ps1 — ProFlowOutlook'ni o'chiradi: policy qiymati, HKLM kalitlari, Program Files papkasi, sertifikat.
+﻿# uninstall.ps1 — ProFlowOutlook'ni o'chiradi: policy qiymati, HKLM kalitlari, Program Files papkasi, sertifikat.
 #   Agent bunga bog'liq emas: add-in o'chsa, agentga /outlook so'rovlari kelmay qoladi, xolos.
 #   Foydalanuvchi ma'lumoti (%LOCALAPPDATA%\ProFlowOutlook) o'chirilmaydi (ProFlowSetup'dagi kabi).
 # Ishga tushirish (admin PowerShell, shu papkada): powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 [-Force]

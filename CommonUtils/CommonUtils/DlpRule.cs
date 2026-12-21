@@ -36,14 +36,16 @@ public class DlpRule
             }
         }
 
-        // Serverda "outlook" moduli yo'q. TAXMIN: webcontrol.SMTP=true bo'lsa uning blockMode/blockIfOffline'i Outlook'niki.
+        // Serverda "outlook" moduli yo'q. TAXMIN: webcontrol.SMTP=true bo'lsa uning blockIfOffline'i Outlook'niki.
         if (root["outlook"] == null && root["webcontrol"] is JObject web && web.Value<bool?>("SMTP") == true)
         {
             var outlook = new JObject();
-            foreach (var key in new[] { "blockMode", "blockIfOffline" })
-                if (web[key] is { Type: not JTokenType.Null } v) outlook[key] = v.DeepClone();
+            if (web["blockIfOffline"] is { Type: not JTokenType.Null } v) outlook["blockIfOffline"] = v.DeepClone();
             root["outlook"] = outlook;
         }
+
+        // "outlook" bo'limi bor = Outlook nazorati yoqilgan (/system dagi "outlook": true).
+        if (root["outlook"] is JObject o) o["enabled"] = true;
 
         return root;
     }
@@ -59,10 +61,12 @@ public class SenderRule
     [JsonProperty("autonomyPeriodInDays")] public int AutonomyPeriodInDays { get; set; } = 7;
 }
 
-// blockMode      — add-in uchun: agent (3555) yo'q bo'lsa xat bloklanadi.
-// blockIfOffline — agent uchun: backend'ga yeta olmasa true — blok, false — ruxsat.
+// Real /system da bitta bayroq — "isBlockIfOffline". Ikkala aloqa uchun ham shu:
+//   agent  — backend'ga yeta olmasa true — blok, false — ruxsat;
+//   add-in — agent (3555) yo'q bo'lsa keshdagi shu qiymat bo'yicha.
+// enabled — Normalize qo'yadi (server config'ida "outlook"/SMTP bor-yo'qligi).
 public class BlockRule
 {
-    [JsonProperty("blockMode")] public bool BlockMode { get; set; }
+    [JsonProperty("enabled")] public bool Enabled { get; set; }
     [JsonProperty("blockIfOffline")] public bool BlockIfOffline { get; set; }
 }

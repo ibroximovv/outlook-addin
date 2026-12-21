@@ -73,12 +73,13 @@ sc.exe start ProFlowSvc;  sc.exe control ProFlowSvc 130;  sc.exe stop ProFlowSvc
 - **JSON:** serverga boradigan har maydonda `[JsonProperty("nom")]` (real loyihada obfuskatsiya sababli shart).
   `"OrginalName"` imlosi real kontraktdan — **tuzatmang**.
 - **Fail-open / offline blok:** add-in agent tirik bo'lsa (har qanday HTTP javob) har xatni `/outlook` ga yuboradi.
-  Agent porti yopiq (3555) + keshdagi `blockMode=true` → **blok** va xat `%LOCALAPPDATA%\ProFlowOutlook\queue\` ga,
+  Agent porti yopiq (3555) + keshdagi `isBlockIfOffline=true` → **blok** va xat `%LOCALAPPDATA%\ProFlowOutlook\queue\` ga,
   agent qaytgach fonda `POST /outlook` ga (`"queued": true` bilan, javobi kutilmaydi) ketadi. Agent timeout/xato →
-  **ruxsat**. Agent backend'ga yeta olmasa — `outlook.blockIfOffline` (bu bayroqni faqat agent ishlatadi).
+  **ruxsat**. Agent backend'ga yeta olmasa — `outlook.blockIfOffline` (`/system` da `isBlockIfOffline` — real agentdagi kabi bitta bayroq).
 - **Faqat real marshrut nomlari:** real agentda `/system`, `/telegram`, `/whatsapp`, `/outlook` bor (KNOWLEDGEBASE §4.7).
-  Add-in faqat `GET /system` (policy: `outlook.blockMode`) va `POST /outlook` ishlatadi. Yangi marshrut o'ylab topmang.
-  TAXMIN: real `/system` shakli, real `/outlook` ortiqcha maydonlarni qabul qilishi va real token — mentordan aniqlanadi.
+  Add-in faqat `GET /system` (policy: `isBlockIfOffline`) va `POST /outlook` ishlatadi. Yangi marshrut o'ylab topmang.
+  `/system` shakli va token real agentdan olingan (`InjectorListener.SystemInfo`) — nomlarni o'zgartirmang.
+  TAXMIN: real `/outlook` ortiqcha maydonlarni qabul qilishi — mentordan aniqlanadi.
 - **Xavfsizlik chegaralari:** mock o'z jarayonidan (`AgentInfo.KillList`: ProFlow) boshqa hech narsani o'ldirmaydi,
   kompyuterni o'chirmaydi. HKLM'ga faqat o'z kaliti `HKLM\Software\ProFlowMock\DLP` ga (servis rejimida) yozadi;
   fayl/papka/servis ACL'lariga tegmaydi. Bu chegaralarni buzadigan kod qo'shmang.

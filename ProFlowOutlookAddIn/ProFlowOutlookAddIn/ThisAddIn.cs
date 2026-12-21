@@ -15,14 +15,14 @@ namespace ProFlowOutlookAddIn
 
         private const string AgentOutlookUrl = "http://localhost:3555/outlook";
         private const string AgentSystemUrl = "http://localhost:3555/system";
-        private const string AgentToken = "proflow-mock-injector-token";
+        private const string AgentToken = "c3RhdGljX3Rva2VuX2Zvcl93ZWJzZXJ2ZXI";
 
         private const int AgentTimeoutMs = 10000;
         private const int PolicyTimeoutMs = 2000;
         private const int QueuedTimeoutMs = 30000;
         private const int HeartbeatIntervalMs = 30000;
 
-        // policy.json — oxirgi ma'lum blockMode; queue\ — agent o'chiq paytda bloklangan xatlar.
+        // policy.json — oxirgi ma'lum /system javobi; queue\ — agent o'chiq paytda bloklangan xatlar.
         private static readonly string AddInDataDir = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ProFlowOutlook");
         private static readonly string PolicyCachePath = Path.Combine(AddInDataDir, "policy.json");
@@ -50,34 +50,40 @@ namespace ProFlowOutlookAddIn
             Outlook.MailItem mail = Item as Outlook.MailItem;
             if (mail == null) return;
 
+            bool agentAlive = FetchPolicy();
+            AgentPolicy policy = LoadCachedPolicy();
+
+            // Outlook nazorati o'chirilgan (/system: "outlook": false) — xat tekshirilmaydi, agentga ham ketmaydi.
+            if (!policy.Outlook) return;
+
             OutlookMailPayload payload = null;
-            if (FetchPolicy())
+            if (agentAlive)
             {
-                payload = BuildPayload(mail);
+                payload = BuildPayload(mail, policy);
                 AgentReply reply = AskAgent(payload);
                 if (!reply.AgentUnreachable)
                 {
                     if (reply.Block)
                     {
                         Cancel = true;
-                        ShowBlocked(reply.Reason);
+                        ShowBlocked(policy);
                     }
                     return;
                 }
             }
 
-            // Agent yo'q: qarorni oxirgi ma'lum blockMode beradi.
-            if (!LoadCachedBlockMode()) return;
+            // Agent yo'q: qarorni keshdagi isBlockIfOffline beradi.
+            if (!policy.IsBlockIfOffline) return;
 
-            if (payload == null) payload = BuildPayload(mail);
+            if (payload == null) payload = BuildPayload(mail, policy);
 
-            string reason = "DLP agent is unavailable (blocked while offline)";
-            QueueOffline(payload, reason);
+            // reason navbat faylida qoladi (serverga ketadi), foydalanuvchiga ko'rsatilmaydi.
+            QueueOffline(payload, "DLP agent is unavailable (blocked while offline)");
             Cancel = true;
-            ShowBlocked(reason);
+            ShowBlocked(policy);
         }
 
-        private OutlookMailPayload BuildPayload(Outlook.MailItem mail)
+        private OutlookMailPayload BuildPayload(Outlook.MailItem mail, AgentPolicy policy)
         {
             var to = new List<string>();
             var cc = new List<string>();
@@ -97,23 +103,30 @@ namespace ProFlowOutlookAddIn
                 Recipients = "to(" + string.Join("; ", to) + "); cc(" + string.Join("; ", cc) + "); bcc(" + string.Join("; ", bcc) + ")",
                 Subject = mail.Subject ?? "",
                 Body = mail.Body ?? "",
-                Attachments = CollectAttachments(mail),
+                Attachments = CollectAttachments(mail, policy),
             };
         }
 
-        private static void ShowBlocked(string reason)
+        // Foydalanuvchiga agentning blockMessage'i ko'rsatiladi (reason emas).
+        // blockMessage bo'sh bo'lsa — umumiy inglizcha matn, blok sababi (maxfiylik, DLP) aytilmaydi.
+        private const string FallbackBlockMessage = "Your message could not be sent. Please contact your administrator.";
+
+        private static void ShowBlocked(AgentPolicy policy)
         {
+            string message = string.IsNullOrWhiteSpace(policy.BlockMessage) ? FallbackBlockMessage : policy.BlockMessage;
+
             System.Windows.Forms.MessageBox.Show(
-                "Your message was not sent.\n\nReason: " + reason,
+                message,
                 "Message not sent",
                 System.Windows.Forms.MessageBoxButtons.OK,
                 System.Windows.Forms.MessageBoxIcon.Warning);
         }
 
         // Outlook ilova baytlarini faqat SaveAsFile orqali beradi: vaqtinchalik fayl -> baytlar -> o'chirish.
-        private List<AttachmentPayload> CollectAttachments(Outlook.MailItem mail)
+        private List<AttachmentPayload> CollectAttachments(Outlook.MailItem mail, AgentPolicy policy)
         {
             var result = new List<AttachmentPayload>();
+            HashSet<string> checkedExtensions = ParseExtensions(policy.Extensions);
 
             for (int i = 1; i <= mail.Attachments.Count; i++)
             {
@@ -121,6 +134,10 @@ namespace ProFlowOutlookAddIn
 
                 // olOLE — xatga joylangan obyekt, faylga saqlab bo'lmaydi.
                 if (attachment.Type == Outlook.OlAttachmentType.olOLE) continue;
+
+                // Faqat agentning extensions ro'yxatidagi fayllar tekshiriladi (bo'sh ro'yxat — hammasi).
+                if (checkedExtensions.Count > 0 && !checkedExtensions.Contains(GetExtension(SafeGet(() => attachment.FileName))))
+                    continue;
 
                 string tempPath = Path.Combine(Path.GetTempPath(), "proflow-att-" + Guid.NewGuid().ToString("N"));
                 try
@@ -140,6 +157,28 @@ namespace ProFlowOutlookAddIn
             }
 
             return result;
+        }
+
+        // "pdf, .Docx" -> {pdf, docx}, katta-kichik harf farqsiz.
+        private static HashSet<string> ParseExtensions(string extensions)
+        {
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(extensions)) return set;
+
+            foreach (string part in extensions.Split(','))
+            {
+                string ext = part.Trim().TrimStart('.');
+                if (ext.Length > 0) set.Add(ext);
+            }
+            return set;
+        }
+
+        // Path.GetExtension ishlatilmaydi: .NET Framework'da nomda taqiqlangan belgi bo'lsa exception tashlaydi.
+        private static string GetExtension(string fileName)
+        {
+            if (string.IsNullOrEmpty(fileName)) return "";
+            int dot = fileName.LastIndexOf('.');
+            return dot >= 0 ? fileName.Substring(dot + 1) : "";
         }
 
         private string GetSender(Outlook.MailItem mail)
@@ -241,10 +280,12 @@ namespace ProFlowOutlookAddIn
                 using (response)
                 using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
                 {
-                    // blockMode kelmasa kesh yozilmaydi — eski to'g'ri qiymat saqlanib qolsin.
-                    JToken blockMode = JObject.Parse(reader.ReadToEnd()).SelectToken("outlook.blockMode");
-                    if (blockMode != null && blockMode.Type == JTokenType.Boolean)
-                        SaveCachedBlockMode((bool)blockMode);
+                    // Real /system: {"blockMessage","isBlockIfOffline","whatsapp","telegram","outlook","extensions"}.
+                    // isBlockIfOffline kelmasa (401, 500, boshqa shakl) kesh yozilmaydi — eski to'g'ri qiymat qoladi.
+                    JObject json = JObject.Parse(reader.ReadToEnd());
+                    JToken flag = json["isBlockIfOffline"];
+                    if (flag != null && flag.Type == JTokenType.Boolean)
+                        SaveCachedPolicy(json.ToObject<AgentPolicy>());
                 }
             }
             catch { }
@@ -273,30 +314,29 @@ namespace ProFlowOutlookAddIn
         }
 
         // Heartbeat (fon oqimi) va ItemSend bir vaqtda yozishi/o'qishi mumkin.
-        private static void SaveCachedBlockMode(bool blockMode)
+        private static void SaveCachedPolicy(AgentPolicy policy)
         {
             lock (PolicyCacheLock)
             {
                 Directory.CreateDirectory(AddInDataDir);
-                File.WriteAllText(PolicyCachePath, JsonConvert.SerializeObject(new { blockMode }));
+                File.WriteAllText(PolicyCachePath, JsonConvert.SerializeObject(policy));
             }
         }
 
-        // Kesh yo'q yoki buzilgan — false (xat ketadi).
-        private static bool LoadCachedBlockMode()
+        // Kesh yo'q yoki buzilgan — default: nazorat yoqilgan, offline blok yo'q (xat ketadi).
+        // Eski {"blockMode":...} kesh ham default bo'ladi — agent birinchi javob berganda yangilanadi.
+        private static AgentPolicy LoadCachedPolicy()
         {
             try
             {
                 lock (PolicyCacheLock)
                 {
-                    if (!File.Exists(PolicyCachePath)) return false;
-                    return JObject.Parse(File.ReadAllText(PolicyCachePath)).Value<bool?>("blockMode") == true;
+                    if (File.Exists(PolicyCachePath))
+                        return JsonConvert.DeserializeObject<AgentPolicy>(File.ReadAllText(PolicyCachePath)) ?? new AgentPolicy();
                 }
             }
-            catch
-            {
-                return false;
-            }
+            catch { }
+            return new AgentPolicy();
         }
 
         // Fayl nomi vaqtdan boshlanadi: nom bo'yicha saralash = yuborilish tartibi.
@@ -378,6 +418,16 @@ namespace ProFlowOutlookAddIn
         {
             [JsonProperty("name")] public string Name { get; set; }
             [JsonProperty("contentBase64")] public string ContentBase64 { get; set; }
+        }
+
+        // GET /system javobi va policy.json keshi. Nomlar real agentdan — o'zgartirmang.
+        private class AgentPolicy
+        {
+            [JsonProperty("isBlockIfOffline")] public bool IsBlockIfOffline { get; set; }
+            // Kesh yo'q / maydon kelmasa true: nazorat yoqilgan deb hisoblanadi.
+            [JsonProperty("outlook")] public bool Outlook { get; set; } = true;
+            [JsonProperty("blockMessage")] public string BlockMessage { get; set; }
+            [JsonProperty("extensions")] public string Extensions { get; set; }
         }
 
         private class AgentReply

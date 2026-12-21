@@ -43,7 +43,7 @@ Servis sifatida o'rnatish: [docs/09-servis-rejimi.md](docs/09-servis-rejimi.md).
    ▼
  ProFlow.exe  (agent)
    │  DB -> server tanlash -> register -> policy -> InjectorListener -> send cycle
-   └──◄ http://localhost:3555/outlook  (Bearer proflow-mock-injector-token)  ◄── Outlook add-in (ThisAddIn.ItemSend)
+   └──◄ http://localhost:3555/outlook  (Bearer c3RhdGljX3Rva2VuX2Zvcl93ZWJzZXJ2ZXI)  ◄── Outlook add-in (ThisAddIn.ItemSend)
 
  Server (alpha): REST :3501 (HTTPS) · health :3504 (HTTP)
 ```
@@ -83,7 +83,7 @@ Batafsil: [docs/01-arxitektura.md](docs/01-arxitektura.md).
 
 ```
 POST http://localhost:3555/outlook
-Authorization: Bearer proflow-mock-injector-token      (AgentInfo.InjectorToken = ThisAddIn.AgentToken)
+Authorization: Bearer c3RhdGljX3Rva2VuX2Zvcl93ZWJzZXJ2ZXI      (AgentInfo.InjectorToken = ThisAddIn.AgentToken)
 Content-Type: application/json
 
 { "sender": "...", "recipients": "to(a@x.uz; b@y.uz); cc(); bcc()", "subject": "...", "body": "...",
@@ -92,9 +92,10 @@ Content-Type: application/json
 Javob: { "block": true|false, "reason": "..." }
 ```
 
-- `block=true` → add-in `Cancel = true` qiladi va inglizcha oyna ko'rsatadi ("Your message was not sent").
+- `block=true` → add-in `Cancel = true` qiladi va `/system` dagi `blockMessage` ni ko'rsatadi.
+  `/system` da `outlook=false` → xat tekshirilmaydi; ilovalardan faqat `extensions` dagilari tekshiriladi.
 - Agent timeout (10 s) yoki 401/500 — add-in **fail-open** (xat ketadi).
-- Agent umuman yo'q (3555 yopiq) — keshdagi `blockMode` hal qiladi: `true` → blok va xat
+- Agent umuman yo'q (3555 yopiq) — keshdagi `isBlockIfOffline` hal qiladi: `true` → blok va xat
   `%LOCALAPPDATA%\ProFlowOutlook\queue\` ga (agent qaytgach fonda `POST /outlook`, `"queued": true`), `false` → xat ketadi.
   Policy'ni add-in `GET /system` dan oladi. Faqat real agentdagi marshrut nomlari ishlatiladi (KNOWLEDGEBASE §4.7).
 - Qarorni **backend** beradi: agent xatni darhol `POST /api/client/data/email` ga (realtime) yuboradi va javobdagi

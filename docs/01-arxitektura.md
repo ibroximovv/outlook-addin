@@ -41,7 +41,7 @@ dashboard'dagi "online" belgisi shunga bog'liq. Socket orqali keladigan buyruqla
 
 | Nom | Turi | Kim → kim | Qayerda belgilangan |
 |---|---|---|---|
-| `http://localhost:3555/outlook` | HTTP, `Bearer proflow-mock-injector-token` | add-in → agent | `InjectorListener`, `AgentInfo.InjectorToken` |
+| `http://localhost:3555/outlook` | HTTP, `Bearer c3RhdGljX3Rva2VuX2Zvcl93ZWJzZXJ2ZXI` | add-in → agent | `InjectorListener`, `AgentInfo.InjectorToken` |
 | `:3501` | HTTPS REST (SPKI pinning) | agent → server | `DlpApiClient` |
 | `:3503` | wss Socket.IO (SPKI pinning, JWT CONNECT paketida) | agent → server, doimiy ulanish | `DlpSocketClient` |
 | `:3504` | HTTP `/health` | agent → server | `DlpApiClient.HealthCheckAsync` |
@@ -65,6 +65,6 @@ dashboard'dagi "online" belgisi shunga bog'liq. Socket orqali keladigan buyruqla
 4. Backend javobidagi `block` add-in'ga qaytadi; `block=true` → `Cancel = true` va ogohlantirish oynasi.
 5. Backend yetib bo'lmasa (yoki `IsServerHealthy=false` — unda backend'ga urinilmaydi): xat lokal `Email` jadvaliga
    yoziladi, qaror `outlook.blockIfOffline` bo'yicha; keyingi send cycle uni `POST /api/client/data/email` bilan yuboradi.
-6. Agent timeout yoki 500 — add-in **fail-open**: xat ketadi. Agent umuman yo'q (3555 yopiq) — keshdagi `blockMode`:
+6. Agent timeout yoki 500 — add-in **fail-open**: xat ketadi. Agent umuman yo'q (3555 yopiq) — keshdagi `isBlockIfOffline`:
    `true` → blok + lokal navbat (agent qaytgach `POST /outlook`, `"queued": true`), `false` → xat ketadi.
    Policy add-in'ga `GET /system` orqali keladi.

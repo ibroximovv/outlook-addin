@@ -30,7 +30,13 @@ public static class AgentInfo
     public static readonly string[] KillList = { AgentExe };
 
     // ThisAddIn.AgentToken bilan bir xil bo'lishi shart.
-    public const string InjectorToken = "proflow-mock-injector-token";
+    // Real agentdagi qiymat (base64("static_token_for_webserver"), padding'siz) — real add-in bilan mos bo'lsin.
+    public const string InjectorToken = "c3RhdGljX3Rva2VuX2Zvcl93ZWJzZXJ2ZXI";
+
+    // GET /system javobi uchun. Real: qiymatlar real agentning /system javobidan olingan.
+    // Mock: server config'ida bu maydonlar yo'q — doimiy qiymat.
+    public const string BlockMessage = "Операция заблокирована. Обратитесь к администратору.";
+    public const string OutlookExtensions = "pdf,doc,docx,rtf,xls,xlsx,txt,djvu,ppt,pptx,rar,zip,png,jpg,jpeg,7z";
 
     // Real: HKLM\SOFTWARE\Datagaze\DLP. Mock: servis rejimida HKLM, konsolda HKCU.
     public const string RegistryPath = @"Software\ProFlowMock\DLP";

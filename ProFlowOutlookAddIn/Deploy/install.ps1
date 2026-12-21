@@ -1,4 +1,4 @@
-# install.ps1 — ProFlowOutlook Outlook add-in'ini butun kompyuterga o'rnatadi.
+﻿# install.ps1 — ProFlowOutlook Outlook add-in'ini butun kompyuterga o'rnatadi.
 #   Real: real mahsulotda add-in agent MSI'si ichida ham bo'lishi mumkin (build-msi.ps1 -IncludeOutlook).
 #   Mock: alohida mahsulot. VSTO: imzolangan .vsto + HKLM\...\Addins + |vstolocal, skript bilan.
 # Ishga tushirish (admin PowerShell, shu papkada): powershell -ExecutionPolicy Bypass -File .\install.ps1
@@ -20,6 +20,11 @@ if (-not [Environment]::Is64BitProcess) { throw "64-bit PowerShell'da ishga tush
 # Outlook ochiq bo'lsa, Program Files'dagi dll band bo'ladi.
 if (Get-Process OUTLOOK -ErrorAction SilentlyContinue) { throw "Outlook'ni yoping va qayta ishga tushiring." }
 
+# Kirgan foydalanuvchi: 4-bosqichdagi policy shu foydalanuvchining registry qismida (HKEY_USERS\<SID>).
+$user = (Get-CimInstance Win32_ComputerSystem).UserName      # masalan DESKTOP-RI6G4TG\ilyos
+if (-not $user) { throw "Kompyuterga hech kim kirmagan. Foydalanuvchi kirgach qayta ishga tushiring." }
+$sid = ([Security.Principal.NTAccount]$user).Translate([Security.Principal.SecurityIdentifier]).Value
+
 Write-Host "Tekshiruvlar o'tdi." -ForegroundColor Green
 
 # 1. Sertifikat. VSTO imzolangan manifestga so'roqsiz ishonishi uchun nashriyotchi TrustedPublisher'da bo'lishi kerak.
@@ -40,6 +45,9 @@ if (-not (Test-Path (Join-Path $src 'ProFlowOutlookAddIn.vsto'))) { throw "files
 if (Test-Path $target) { Remove-Item $target -Recurse -Force }
 New-Item -ItemType Directory $target | Out-Null
 Copy-Item (Join-Path $src '*') $target
+# Paket zip'dan ochilgan bo'lsa, fayllarda "internetdan kelgan" belgisi (Zone.Identifier) bor va u nusxaga ham o'tadi.
+# VSTO belgili .vsto/.dll'ni "untrusted" deb yuklamaydi. Faqat o'z fayllarimizdan belgini olib tashlaymiz.
+Get-ChildItem $target -File | Unblock-File
 Write-Host "Fayllar: $target ($((Get-ChildItem $target -File).Count) ta)" -ForegroundColor Green
 
 # 3. HKLM Addins kaliti: Outlook add-in'ni hamma foydalanuvchilar uchun shu yerdan topadi.
@@ -61,9 +69,7 @@ Write-Host "Registry: $manifest" -ForegroundColor Green
 #    Outlook ham uni "sekin" yoki "xato" deb o'zi o'chirmaydi.
 #    Policy foydalanuvchi bo'yicha (HKCU). Skript boshqa admin hisobidan ishlasa, HKCU o'sha admin'niki bo'ladi.
 #    Shuning uchun kompyuterga KIRGAN foydalanuvchining registry qismiga (HKEY_USERS\<SID>) yozamiz.
-$user = (Get-CimInstance Win32_ComputerSystem).UserName      # masalan DESKTOP-RI6G4TG\ilyos
-if (-not $user) { throw "Kompyuterga hech kim kirmagan: policy yozilmadi. Foydalanuvchi kirgach qayta ishga tushiring." }
-$sid = ([Security.Principal.NTAccount]$user).Translate([Security.Principal.SecurityIdentifier]).Value
+#    $user va $sid yuqorida (0.1) aniqlangan.
 $pol = "Registry::HKEY_USERS\$sid\Software\Policies\Microsoft\Office\16.0\Outlook\Resiliency\AddinList"
 
 # AddinList'da boshqa add-in'larning qiymatlari ham bo'lishi mumkin: -Force bilan qayta yaratmaymiz.
