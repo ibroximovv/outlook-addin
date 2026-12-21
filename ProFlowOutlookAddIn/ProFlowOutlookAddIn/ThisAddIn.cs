@@ -56,7 +56,7 @@ namespace ProFlowOutlookAddIn
             // Outlook nazorati o'chirilgan (/system: "outlook": false) — xat tekshirilmaydi, agentga ham ketmaydi.
             if (!policy.Outlook) return;
 
-            OutlookMailPayload payload = null;
+            OutgoingMail payload = null;
             if (agentAlive)
             {
                 payload = BuildPayload(mail, policy);
@@ -77,13 +77,12 @@ namespace ProFlowOutlookAddIn
 
             if (payload == null) payload = BuildPayload(mail, policy);
 
-            // reason navbat faylida qoladi (serverga ketadi), foydalanuvchiga ko'rsatilmaydi.
-            QueueOffline(payload, "DLP agent is unavailable (blocked while offline)");
+            QueueOffline(payload);
             Cancel = true;
             ShowBlocked(policy);
         }
 
-        private OutlookMailPayload BuildPayload(Outlook.MailItem mail, AgentPolicy policy)
+        private OutgoingMail BuildPayload(Outlook.MailItem mail, AgentPolicy policy)
         {
             var to = new List<string>();
             var cc = new List<string>();
@@ -97,13 +96,35 @@ namespace ProFlowOutlookAddIn
                 else to.Add(address);
             }
 
-            return new OutlookMailPayload
+            string sender = GetSender(mail);
+            int at = sender.LastIndexOf('@');
+
+            // Har ilova ikki joyga tushadi: userData.Files (asl nom + Id) va multipart "files" qismi (Id + baytlar).
+            var refs = new List<EmailFileRef>();
+            var files = new List<MailFile>();
+            foreach (var attachment in CollectAttachments(mail, policy))
             {
-                Sender = GetSender(mail),
-                Recipients = "to(" + string.Join("; ", to) + "); cc(" + string.Join("; ", cc) + "); bcc(" + string.Join("; ", bcc) + ")",
-                Subject = mail.Subject ?? "",
-                Body = mail.Body ?? "",
-                Attachments = CollectAttachments(mail, policy),
+                string id = Guid.NewGuid().ToString("N");
+                refs.Add(new EmailFileRef { OrginalName = attachment.Key, Id = id });
+                files.Add(new MailFile { Id = id, Content = attachment.Value });
+            }
+
+            return new OutgoingMail
+            {
+                UserData = new EmailUserData
+                {
+                    // InvariantCulture: ba'zi madaniyatlarda vaqt ajratgichi ":" emas.
+                    DateTime = DateTime.Now.ToString("dd-MM-yyyy HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture),
+                    // Add-in pochta serverini bilmaydi — mock agentdagi kabi yuboruvchi domeni va "smtp".
+                    Host = at >= 0 ? sender.Substring(at + 1) : "",
+                    Protocol = "smtp",
+                    From = sender,
+                    To = "to(" + string.Join("; ", to) + "); cc(" + string.Join("; ", cc) + "); bcc(" + string.Join("; ", bcc) + ")",
+                    Subject = mail.Subject ?? "",
+                    Message = mail.Body ?? "",
+                    Files = refs,
+                },
+                Files = files,
             };
         }
 
@@ -123,9 +144,10 @@ namespace ProFlowOutlookAddIn
         }
 
         // Outlook ilova baytlarini faqat SaveAsFile orqali beradi: vaqtinchalik fayl -> baytlar -> o'chirish.
-        private List<AttachmentPayload> CollectAttachments(Outlook.MailItem mail, AgentPolicy policy)
+        // Key — asl fayl nomi, Value — baytlar.
+        private List<KeyValuePair<string, byte[]>> CollectAttachments(Outlook.MailItem mail, AgentPolicy policy)
         {
-            var result = new List<AttachmentPayload>();
+            var result = new List<KeyValuePair<string, byte[]>>();
             HashSet<string> checkedExtensions = ParseExtensions(policy.Extensions);
 
             for (int i = 1; i <= mail.Attachments.Count; i++)
@@ -143,11 +165,10 @@ namespace ProFlowOutlookAddIn
                 try
                 {
                     attachment.SaveAsFile(tempPath);
-                    result.Add(new AttachmentPayload
-                    {
-                        Name = attachment.FileName,
-                        ContentBase64 = Convert.ToBase64String(File.ReadAllBytes(tempPath)),
-                    });
+                    string name = SafeGet(() => attachment.FileName);
+                    result.Add(new KeyValuePair<string, byte[]>(
+                        string.IsNullOrWhiteSpace(name) ? "attachment.bin" : name,
+                        File.ReadAllBytes(tempPath)));
                 }
                 catch { }
                 finally
@@ -228,13 +249,12 @@ namespace ProFlowOutlookAddIn
             return recipient.Address ?? recipient.Name ?? "";
         }
 
-        // POST /outlook -> {block, reason}.
-        private AgentReply AskAgent(OutlookMailPayload payload)
+        // POST /outlook -> {"success":true,"block":...}. errors[] kelsa block yo'q — fail-open.
+        private AgentReply AskAgent(OutgoingMail payload)
         {
             try
             {
-                HttpWebRequest http = CreateRequest(AgentOutlookUrl, "POST", AgentTimeoutMs);
-                WriteJson(http, JsonConvert.SerializeObject(payload));
+                HttpWebRequest http = PostMail(payload, false, AgentTimeoutMs);
 
                 using (WebResponse response = http.GetResponse())
                 using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
@@ -304,13 +324,49 @@ namespace ProFlowOutlookAddIn
             return http;
         }
 
-        private static void WriteJson(HttpWebRequest http, string json)
+        // POST /outlook, multipart/form-data. isBlocked=false — qarorni server beradi; true — xat allaqachon bloklangan.
+        private static HttpWebRequest PostMail(OutgoingMail mail, bool isBlocked, int timeoutMs)
         {
-            byte[] bytes = Encoding.UTF8.GetBytes(json);
-            http.ContentType = "application/json; charset=utf-8";
-            http.ContentLength = bytes.Length;
-            using (Stream stream = http.GetRequestStream())
-                stream.Write(bytes, 0, bytes.Length);
+            HttpWebRequest http = CreateRequest(AgentOutlookUrl, "POST", timeoutMs);
+            string boundary = "----proflow" + Guid.NewGuid().ToString("N");
+            http.ContentType = "multipart/form-data; boundary=" + boundary;
+
+            using (var body = new MemoryStream())
+            {
+                WriteField(body, boundary, "userData", JsonConvert.SerializeObject(mail.UserData));
+                WriteField(body, boundary, "isBlocked", isBlocked ? "true" : "false");
+
+                foreach (MailFile file in mail.Files ?? new List<MailFile>())
+                {
+                    WriteText(body, "--" + boundary + "\r\n"
+                        + "Content-Disposition: form-data; name=\"files\"; filename=\"" + file.Id + "\"\r\n"
+                        + "Content-Type: application/octet-stream\r\n\r\n");
+                    byte[] content = file.Content ?? new byte[0];
+                    body.Write(content, 0, content.Length);
+                    WriteText(body, "\r\n");
+                }
+
+                WriteText(body, "--" + boundary + "--\r\n");
+
+                http.ContentLength = body.Length;
+                using (Stream stream = http.GetRequestStream())
+                    body.WriteTo(stream);
+            }
+            return http;
+        }
+
+        // Multipart'da satr oxiri aynan "\r\n" bo'lishi shart.
+        private static void WriteField(Stream s, string boundary, string name, string value)
+        {
+            WriteText(s, "--" + boundary + "\r\n"
+                + "Content-Disposition: form-data; name=\"" + name + "\"\r\n\r\n"
+                + value + "\r\n");
+        }
+
+        private static void WriteText(Stream s, string text)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(text);
+            s.Write(bytes, 0, bytes.Length);
         }
 
         // Heartbeat (fon oqimi) va ItemSend bir vaqtda yozishi/o'qishi mumkin.
@@ -341,25 +397,21 @@ namespace ProFlowOutlookAddIn
 
         // Fayl nomi vaqtdan boshlanadi: nom bo'yicha saralash = yuborilish tartibi.
         // .tmp -> .json: FlushQueue yarim yozilgan faylni olmasin.
-        private static void QueueOffline(OutlookMailPayload payload, string reason)
+        // Fayl: {"userData":{...},"files":[{"id","content"(base64)}]}. userData.DateTime — asl yuborish vaqti.
+        private static void QueueOffline(OutgoingMail payload)
         {
             try
             {
-                JObject queued = JObject.FromObject(payload);
-                queued["queued"] = true;
-                queued["time"] = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
-                queued["reason"] = reason;
-
                 Directory.CreateDirectory(OfflineQueueDir);
                 string name = DateTime.Now.ToString("yyyyMMddHHmmssfff") + "_" + Guid.NewGuid().ToString("N");
                 string tempPath = Path.Combine(OfflineQueueDir, name + ".tmp");
-                File.WriteAllText(tempPath, queued.ToString(Formatting.None));
+                File.WriteAllText(tempPath, JsonConvert.SerializeObject(payload));
                 File.Move(tempPath, Path.Combine(OfflineQueueDir, name + ".json"));
             }
             catch { }
         }
 
-        // Navbatdagi xatlar eskisidan boshlab /outlook ga ketadi ("queued": true — agent qaror bermaydi, faqat serverga yozadi).
+        // Navbatdagi xatlar eskisidan boshlab /outlook ga isBlocked=true bilan ketadi (qaror kerak emas, faqat hodisa yozuvi).
         private static void FlushQueue()
         {
             if (System.Threading.Interlocked.Exchange(ref _flushRunning, 1) == 1) return;
@@ -381,13 +433,24 @@ namespace ProFlowOutlookAddIn
         }
 
         // false — agent yo'q yoki xato: to'xtaymiz, qolganlari keyingi safar (tartib buzilmaydi).
+        // TAXMIN: real agent isBlocked=true ni "agent bloklagan xat" deb serverga yozadi — mentordan tekshiriladi.
         private static bool SendQueued(string file)
         {
+            OutgoingMail mail;
+            try { mail = JsonConvert.DeserializeObject<OutgoingMail>(File.ReadAllText(file)); }
+            catch (JsonException) { mail = null; }
+            catch { return false; }
+
+            // Buzuq yoki eski formatdagi ({"sender",...}) fayl — chetga olinadi, navbat tiqilib qolmasin.
+            if (mail == null || mail.UserData == null)
+            {
+                try { File.Move(file, file + ".bad"); } catch { }
+                return true;
+            }
+
             try
             {
-                HttpWebRequest http = CreateRequest(AgentOutlookUrl, "POST", QueuedTimeoutMs);
-                WriteJson(http, File.ReadAllText(file));
-                http.GetResponse().Dispose();
+                PostMail(mail, true, QueuedTimeoutMs).GetResponse().Dispose();
                 File.Delete(file);
                 return true;
             }
@@ -404,20 +467,41 @@ namespace ProFlowOutlookAddIn
             }
         }
 
-        // Nomlar agentdagi InjectorListener.OutlookMail bilan bir xil.
-        private class OutlookMailPayload
+        // Real: agent /outlook ga kelgan multipart'ni backend'ga (/api/client/data/email) uzatadi, shuning uchun
+        // add-in backend kontrakti shaklida yuboradi: userData (JSON) + isBlocked + files (filename = Files[].Id).
+        // Shakl real agentning xato javoblaridan aniqlandi (errors[]: "must have required property 'userData'").
+        // Mock: mock agentning InjectorListener'i hozircha JSON kutadi — u bilan bu format ishlamaydi.
+        private class OutgoingMail
         {
-            [JsonProperty("sender")] public string Sender { get; set; }
-            [JsonProperty("recipients")] public string Recipients { get; set; }
-            [JsonProperty("subject")] public string Subject { get; set; }
-            [JsonProperty("body")] public string Body { get; set; }
-            [JsonProperty("attachments")] public List<AttachmentPayload> Attachments { get; set; }
+            [JsonProperty("userData")] public EmailUserData UserData { get; set; }
+            // Faqat navbat fayli uchun; multipart'da har biri alohida "files" qismi bo'lib ketadi.
+            [JsonProperty("files")] public List<MailFile> Files { get; set; }
         }
 
-        private class AttachmentPayload
+        // Nomlar ProFlow/ServerContract.cs ("email") dan. "OrginalName" imlosi real kontraktdan — tuzatmang.
+        private class EmailUserData
         {
-            [JsonProperty("name")] public string Name { get; set; }
-            [JsonProperty("contentBase64")] public string ContentBase64 { get; set; }
+            [JsonProperty("DateTime")] public string DateTime { get; set; }   // "dd-MM-yyyy HH:mm:ss"
+            [JsonProperty("Host")] public string Host { get; set; }           // TAXMIN: yuboruvchi domeni
+            [JsonProperty("Protocol")] public string Protocol { get; set; }   // TAXMIN: "smtp"
+            [JsonProperty("From")] public string From { get; set; }
+            [JsonProperty("To")] public string To { get; set; }
+            [JsonProperty("Subject")] public string Subject { get; set; }
+            [JsonProperty("Message")] public string Message { get; set; }
+            [JsonProperty("Files")] public List<EmailFileRef> Files { get; set; }
+        }
+
+        private class EmailFileRef
+        {
+            [JsonProperty("OrginalName")] public string OrginalName { get; set; }
+            [JsonProperty("Id")] public string Id { get; set; }
+        }
+
+        // Id — multipart filename (asl nom emas: kirill/maxsus belgilar muammo qilmasin). byte[] JSON'da base64 bo'ladi.
+        private class MailFile
+        {
+            [JsonProperty("id")] public string Id { get; set; }
+            [JsonProperty("content")] public byte[] Content { get; set; }
         }
 
         // GET /system javobi va policy.json keshi. Nomlar real agentdan — o'zgartirmang.

@@ -13,6 +13,27 @@ $ErrorActionPreference = 'Stop'
 $id     = 'ProFlowOutlookAddIn'
 $target = 'C:\Program Files\ProFlowOutlook'
 
+# install.ps1 dagi bilan bir xil. Bu yerda: add-in'ning HKCU izlari qolmasin, keyingi o'rnatish toza boshlansin.
+function Clear-AddinUserState([string]$Sid, [string]$Id) {
+    $office = "Registry::HKEY_USERS\$Sid\Software\Microsoft\Office"
+    $userKey = "$office\Outlook\Addins\$Id"
+    if (Test-Path $userKey) { Remove-Item $userKey -Recurse; Write-Host "  HKCU Addins\$Id o'chirildi" }
+    foreach ($list in 'DisabledItems', 'CrashingAddinList') {
+        $k = "$office\16.0\Outlook\Resiliency\$list"
+        if (-not (Test-Path $k)) { continue }
+        $item = Get-Item $k
+        foreach ($name in $item.GetValueNames()) {
+            if (-not $name) { continue }
+            $data = $item.GetValue($name)
+            $text = if ($data -is [byte[]]) { [Text.Encoding]::Unicode.GetString($data) } else { "$data" }
+            if ("$name $text" -match [regex]::Escape($Id)) {
+                Remove-ItemProperty $k -Name $name
+                Write-Host "  Resiliency\$list\$name o'chirildi"
+            }
+        }
+    }
+}
+
 # 0. Tekshiruvlar (install.ps1 dagi bilan bir xil).
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) { throw "Admin PowerShell'da ishga tushiring (Run as administrator)." }
@@ -36,6 +57,9 @@ Write-Host "Foydalanuvchi: $user   navbatda: $queued ta xat" -ForegroundColor Cy
 # 2. Policy: faqat bizning qiymat. AddinList kalitida boshqa add-in'larning qiymatlari ham bo'lishi mumkin.
 $pol = "Registry::HKEY_USERS\$sid\Software\Policies\Microsoft\Office\16.0\Outlook\Resiliency\AddinList"
 if (Get-ItemProperty $pol -Name $id -ErrorAction SilentlyContinue) { Remove-ItemProperty $pol -Name $id }
+
+# Outlook eslab qolgan Inactive/Disabled holat va HKCU Addins kaliti (bo'lsa).
+Clear-AddinUserState $sid $id
 
 # 3. HKLM Addins kalitlari (64-bit va 32-bit Office).
 foreach ($root in 'HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\WOW6432Node') {

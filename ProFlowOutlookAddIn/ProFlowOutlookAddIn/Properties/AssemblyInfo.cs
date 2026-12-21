@@ -17,6 +17,6 @@ using System.Security;
 [assembly: Guid("35cce947-55d4-4de4-b251-089aeb1e59d4")]
 
 // Add-in versiyasi: yangi versiya chiqarganda shu ikkalasini oshiring.
-[assembly: AssemblyVersion("1.0.1.0")]
-[assembly: AssemblyFileVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.1.3.0")]
+[assembly: AssemblyFileVersion("1.1.3.0")]
 

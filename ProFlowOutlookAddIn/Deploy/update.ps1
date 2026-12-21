@@ -7,12 +7,43 @@ $ErrorActionPreference = 'Stop'
 
 $target = 'C:\Program Files\ProFlowOutlook'     # o'rnatilgan papka
 $src    = Join-Path $PSScriptRoot 'files'       # yangi versiya fayllari (make-package yig'gan)
+$id     = 'ProFlowOutlookAddIn'
+
+# install.ps1 dagi bilan bir xil: avvalgi muvaffaqiyatsiz yuklanishdan qolgan Inactive/Disabled izlarni tozalaydi.
+function Clear-AddinUserState([string]$Sid, [string]$Id) {
+    $office = "Registry::HKEY_USERS\$Sid\Software\Microsoft\Office"
+    $userKey = "$office\Outlook\Addins\$Id"
+    if (Test-Path $userKey) { Remove-Item $userKey -Recurse; Write-Host "  HKCU Addins\$Id o'chirildi" }
+    foreach ($list in 'DisabledItems', 'CrashingAddinList') {
+        $k = "$office\16.0\Outlook\Resiliency\$list"
+        if (-not (Test-Path $k)) { continue }
+        $item = Get-Item $k
+        foreach ($name in $item.GetValueNames()) {
+            if (-not $name) { continue }
+            $data = $item.GetValue($name)
+            $text = if ($data -is [byte[]]) { [Text.Encoding]::Unicode.GetString($data) } else { "$data" }
+            if ("$name $text" -match [regex]::Escape($Id)) {
+                Remove-ItemProperty $k -Name $name
+                Write-Host "  Resiliency\$list\$name o'chirildi"
+            }
+        }
+    }
+}
 
 # 0. Tekshiruvlar (install.ps1 dagi bilan bir xil).
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) { throw "Admin PowerShell'da ishga tushiring (Run as administrator)." }
 if (-not [Environment]::Is64BitProcess) { throw "64-bit PowerShell'da ishga tushiring." }
 if (Get-Process OUTLOOK -ErrorAction SilentlyContinue) { throw "Outlook'ni yoping va qayta ishga tushiring." }
+
+# Kirgan foydalanuvchi: 4-bosqichdagi Inactive/Disabled holat uning registry qismida (HKEY_USERS\<SID>).
+$user = (Get-CimInstance Win32_ComputerSystem).UserName
+if (-not $user) { throw "Kompyuterga hech kim kirmagan. Foydalanuvchi kirgach qayta ishga tushiring." }
+$sid = ([Security.Principal.NTAccount]$user).Translate([Security.Principal.SecurityIdentifier]).Value
+
+# Paket zip'dan ochilgan bo'lsa, hamma faylda "internetdan kelgan" belgisi (Zone.Identifier) bor.
+# Avval paketning o'zidan olib tashlaymiz, shunda .new nusxaga belgi umuman o'tmaydi.
+Get-ChildItem $PSScriptRoot -File -Recurse | Unblock-File
 
 # O'rnatilganmi: Program Files'da .vsto bo'lmasa, yangilanadigan narsa yo'q.
 $installedVsto = Join-Path $target 'ProFlowOutlookAddIn.vsto'
@@ -49,6 +80,9 @@ foreach ($p in $new, $old) { if (Test-Path $p) { Remove-Item $p -Recurse -Force 
 
 # Yangi nusxa to'liq tayyorlanadi. Eski papkaga hali tegilmagan.
 Copy-Item $src $new -Recurse
+# Ikkinchi himoya (install.ps1 dagi kabi): belgi baribir o'tgan bo'lsa, nusxadan ham olib tashlaymiz.
+# VSTO belgili .vsto/.dll'ni "administrator has listed ... as untrusted" deb yuklamaydi.
+Get-ChildItem $new -File -Recurse | Unblock-File
 
 Rename-Item $target (Split-Path $old -Leaf)          # ProFlowOutlook -> ProFlowOutlook.old
 try {
@@ -61,4 +95,9 @@ catch {
 
 # .old endi kerak emas. O'chmasa (fayl band bo'lsa) ham yangilash bajarilgan, keyingi safar tozalanadi.
 Remove-Item $old -Recurse -Force -ErrorAction SilentlyContinue
+
+# 4. Eski versiya bloklangan fayllar bilan o'rnatilgan bo'lsa, Outlook uni Inactive/Disabled qilib qo'ygan bo'ladi.
+#    Yangi fayllar to'g'ri bo'lsa ham bu holat qoladi, shuning uchun tozalaymiz.
+Clear-AddinUserState $sid $id
+Write-Host "Outlook'dagi eski Inactive/Disabled holat tozalandi." -ForegroundColor Green
 Write-Host "Yangilandi: $oldVer -> $newVer. Outlook'ni oching." -ForegroundColor Green

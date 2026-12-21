@@ -9,6 +9,37 @@ $id     = 'ProFlowOutlookAddIn'                 # ProgID: Addins kaliti va polic
 $target = 'C:\Program Files\ProFlowOutlook'     # o'rnatish papkasi
 $src    = Join-Path $PSScriptRoot 'files'       # add-in fayllari (make-package yig'gan)
 
+# Kirgan foydalanuvchida add-in'ning avvalgi muvaffaqiyatsiz yuklanishidan qolgan izlarni tozalaydi.
+# Outlook add-in'ni yuklay olmasa (masalan fayllar "internetdan kelgan" deb bloklangan bo'lsa), uni
+# Inactive/Disabled qilib foydalanuvchi registry'sida eslab qoladi. Fayllar tuzatilgach ham bu holat qoladi
+# va add-in'ni COM Add-ins oynasidan qo'lda yoqish kerak bo'ladi. Faqat o'z izlarimizga tegamiz.
+# (update.ps1 va uninstall.ps1 da ham xuddi shu funksiya bor.)
+function Clear-AddinUserState([string]$Sid, [string]$Id) {
+    $office = "Registry::HKEY_USERS\$Sid\Software\Microsoft\Office"
+
+    # 1) HKCU Addins kaliti (VS build qoldig'i yoki LoadBehavior=2): HKLM'dagi kalitdan ustun turadi.
+    $userKey = "$office\Outlook\Addins\$Id"
+    if (Test-Path $userKey) { Remove-Item $userKey -Recurse; Write-Host "  HKCU Addins\$Id o'chirildi" }
+
+    # 2) Resiliency ro'yxatlari: Outlook o'chirib qo'ygan (DisabledItems) yoki qulagan (CrashingAddinList) add-in'lar.
+    #    Qiymat nomlari tasodifiy, add-in nomi/yo'li ma'lumot ichida (DisabledItems'da UTF-16 binary).
+    #    Boshqa add-in'larning qiymatlariga tegmaslik uchun faqat bizning Id'ni eslatganlarini o'chiramiz.
+    foreach ($list in 'DisabledItems', 'CrashingAddinList') {
+        $k = "$office\16.0\Outlook\Resiliency\$list"
+        if (-not (Test-Path $k)) { continue }
+        $item = Get-Item $k
+        foreach ($name in $item.GetValueNames()) {
+            if (-not $name) { continue }                       # (Default) qiymat
+            $data = $item.GetValue($name)
+            $text = if ($data -is [byte[]]) { [Text.Encoding]::Unicode.GetString($data) } else { "$data" }
+            if ("$name $text" -match [regex]::Escape($Id)) {
+                Remove-ItemProperty $k -Name $name
+                Write-Host "  Resiliency\$list\$name o'chirildi"
+            }
+        }
+    }
+}
+
 # 0. Tekshiruvlar.
 # Admin: HKLM, Program Files va LocalMachine sertifikat do'konlariga faqat admin yozadi.
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -27,6 +58,10 @@ $sid = ([Security.Principal.NTAccount]$user).Translate([Security.Principal.Secur
 
 Write-Host "Tekshiruvlar o'tdi." -ForegroundColor Green
 
+# Paket zip'dan ochilgan bo'lsa, undagi hamma faylda "internetdan kelgan" belgisi (Zone.Identifier) bor.
+# Avval paketning o'zidan (files\, .cer, skriptlar) olib tashlaymiz: nusxalarga belgi umuman o'tmaydi.
+Get-ChildItem $PSScriptRoot -File -Recurse | Unblock-File
+
 # 1. Sertifikat. VSTO imzolangan manifestga so'roqsiz ishonishi uchun nashriyotchi TrustedPublisher'da bo'lishi kerak.
 #    Self-signed sertifikat o'zining ildizi, shuning uchun uni Root'ga ham qo'yamiz. CA bergan sertifikatda bu kerak emas.
 $cerFile = Get-ChildItem $PSScriptRoot -Filter *.cer | Select-Object -First 1
@@ -44,10 +79,10 @@ Write-Host "Sertifikat: $($cert.Subject)  $($cert.Thumbprint)" -ForegroundColor 
 if (-not (Test-Path (Join-Path $src 'ProFlowOutlookAddIn.vsto'))) { throw "files\ papkasida .vsto yo'q: $src" }
 if (Test-Path $target) { Remove-Item $target -Recurse -Force }
 New-Item -ItemType Directory $target | Out-Null
-Copy-Item (Join-Path $src '*') $target
-# Paket zip'dan ochilgan bo'lsa, fayllarda "internetdan kelgan" belgisi (Zone.Identifier) bor va u nusxaga ham o'tadi.
+Copy-Item (Join-Path $src '*') $target -Recurse
+# Ikkinchi himoya: belgi baribir o'tgan bo'lsa (masalan paket boshqa joydan nusxalangan), nusxadan ham olib tashlaymiz.
 # VSTO belgili .vsto/.dll'ni "untrusted" deb yuklamaydi. Faqat o'z fayllarimizdan belgini olib tashlaymiz.
-Get-ChildItem $target -File | Unblock-File
+Get-ChildItem $target -File -Recurse | Unblock-File
 Write-Host "Fayllar: $target ($((Get-ChildItem $target -File).Count) ta)" -ForegroundColor Green
 
 # 3. HKLM Addins kaliti: Outlook add-in'ni hamma foydalanuvchilar uchun shu yerdan topadi.
@@ -76,5 +111,10 @@ $pol = "Registry::HKEY_USERS\$sid\Software\Policies\Microsoft\Office\16.0\Outloo
 if (-not (Test-Path $pol)) { New-Item $pol -Force | Out-Null }
 Set-ItemProperty $pol -Name $id -Value '1'                     # REG_SZ "1" (6-bosqichda shu turi ishladi)
 Write-Host "Policy: $user  AddinList\$id = 1" -ForegroundColor Green
+
+# 5. Avvalgi urinishdan qolgan Inactive/Disabled holat (masalan bloklangan fayllar bilan o'rnatilgan bo'lsa).
+#    Shu bilan install.ps1 ni qayta ishga tushirish "repair" vazifasini ham bajaradi.
+Clear-AddinUserState $sid $id
+Write-Host "Outlook'dagi eski Inactive/Disabled holat tozalandi." -ForegroundColor Green
 
 Write-Host "O'rnatish tugadi. Outlook'ni oching." -ForegroundColor Green
